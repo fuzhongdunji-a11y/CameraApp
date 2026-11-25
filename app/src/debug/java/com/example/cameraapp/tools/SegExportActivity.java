@@ -10,7 +10,7 @@ import android.widget.TextView;
 
 import androidx.exifinterface.media.ExifInterface;
 
-import com.example.cameraapp.inference.SubjectCropper;
+import com.example.cameraapp.inference.LeafCropper;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -21,7 +21,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 学習データ作成用（debug ビルドだけに入る）。ML Kit の Subject Segmentation で写真を一括で切り抜く。
+ * 確認用（debug ビルドだけに入る）。LeafCropper（MediaPipe）で写真を一括で切り抜く。
+ * 学習用の切り抜きはデスクトップの tools/train_pepper_seg_classifier.py crop で作れるので、
+ * これはスマホでも同じ切り抜きになるかを確かめるときに使う。
  *
  * 使い方（PC から adb で。詳しくは tools/train_pepper_seg_classifier.py の説明）:
  *   adb push seg_in /sdcard/Android/data/com.example.cameraapp/files/
@@ -30,14 +32,12 @@ import java.util.Locale;
  *   adb pull /sdcard/Android/data/com.example.cameraapp/files/seg_out
  *
  * files/seg_in の下の画像（サブフォルダも）を処理し、files/seg_out に同じフォルダ構成で
- *   <名前>__fg_mask.jpg / __fg_box.jpg / __subject0_mask.jpg / __subject0_box.jpg ...
+ *   <名前>__subject0_mask.jpg / __subject0_box.jpg ...
  * と manifest.csv（元画像・種類・番号・外接枠・面積の割合・出力ファイル）を書き出す。
  */
 public class SegExportActivity extends Activity {
 
-    private static final int MAX_SIDE = 1024;      // 長い辺をここまで縮めてから切り抜く
-    private static final int MAX_SUBJECTS = 5;
-    private static final float MIN_AREA = 0.01f;   // 写真の 1% より小さい被写体は捨てる
+    private static final int MAX_LEAVES = 5;
 
     private TextView log;
     private ScrollView scroll;
@@ -68,13 +68,13 @@ public class SegExportActivity extends Activity {
         Collections.sort(files);
         print("入力: " + in + "（" + files.size() + " 枚）");
         if (files.isEmpty()) {
-            print("画像がありません。adb push で seg_in に画像を入れてください。");
+            print("画像がありません。adb push で seg_in に画像を入れ、アプリから読めるか（権限）も確認してください。");
             return;
         }
         out.mkdirs();
         long t0 = System.currentTimeMillis();
         int done = 0, empty = 0, failed = 0;
-        try (SubjectCropper cropper = new SubjectCropper();
+        try (LeafCropper cropper = new LeafCropper(this);
              PrintWriter man = new PrintWriter(new FileOutputStream(new File(out, "manifest.csv")))) {
             man.println("src,kind,index,x0,y0,x1,y1,img_w,img_h,area_frac,mask_file,box_file");
             for (File f : files) {
@@ -82,20 +82,20 @@ public class SegExportActivity extends Activity {
                 try {
                     Bitmap bm = load(f);
                     if (bm == null) { failed++; print("読めない: " + rel); continue; }
-                    List<SubjectCropper.Crop> crops = cropper.process(bm, MAX_SUBJECTS, MIN_AREA);
+                    List<LeafCropper.Crop> crops = cropper.process(bm, MAX_LEAVES);
                     if (crops.isEmpty()) {
                         empty++;
                         man.println(csv(rel) + ",none,0,0,0,0,0," + bm.getWidth() + "," + bm.getHeight() + ",0,,");
                     }
                     String stem = rel.contains(".") ? rel.substring(0, rel.lastIndexOf('.')) : rel;
-                    for (SubjectCropper.Crop c : crops) {
-                        String base = stem + "__" + c.kind + (c.kind.equals("fg") ? "" : String.valueOf(c.index));
+                    for (LeafCropper.Crop c : crops) {
+                        String base = stem + "__subject" + c.index;
                         String mf = base + "_mask.jpg", bf = base + "_box.jpg";
                         save(c.masked, new File(out, mf));
                         save(c.boxed, new File(out, bf));
                         man.println(String.format(Locale.US, "%s,%s,%d,%d,%d,%d,%d,%d,%d,%.5f,%s,%s",
-                                csv(rel), c.kind, c.index, c.box.left, c.box.top, c.box.right, c.box.bottom,
-                                bm.getWidth(), bm.getHeight(), c.areaFrac, csv(mf), csv(bf)));
+                                csv(rel), "subject", c.index, c.box.left, c.box.top, c.box.right, c.box.bottom,
+                                bm.getWidth(), bm.getHeight(), c.maskFrac, csv(mf), csv(bf)));
                     }
                 } catch (Exception e) {
                     failed++;
@@ -132,21 +132,19 @@ public class SegExportActivity extends Activity {
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(f.getPath(), o);
         int s = 1;
-        while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= MAX_SIDE) s *= 2;
+        while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= LeafCropper.MAX_SIDE) s *= 2;
         o = new BitmapFactory.Options();
         o.inSampleSize = s;
         o.inPreferredConfig = Bitmap.Config.ARGB_8888;
         Bitmap bm = BitmapFactory.decodeFile(f.getPath(), o);
         if (bm == null) return null;
         int deg = new ExifInterface(f.getPath()).getRotationDegrees();
-        float sc = Math.min(1f, (float) MAX_SIDE / Math.max(bm.getWidth(), bm.getHeight()));
-        if (deg != 0 || sc < 1f) {
+        if (deg != 0) {
             Matrix m = new Matrix();
             m.postRotate(deg);
-            m.postScale(sc, sc);
             bm = Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), m, true);
         }
-        return bm;
+        return LeafCropper.prepare(bm);
     }
 
     private static void save(Bitmap bm, File f) throws Exception {

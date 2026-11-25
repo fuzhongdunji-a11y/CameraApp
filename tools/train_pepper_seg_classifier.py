@@ -1,39 +1,41 @@
-"""ML Kit の Subject Segmentation（被写体の切り抜き）で切り出した葉で、ピーマンの分類モデルを学習し直し、
-今のアプリの方法と正答率・見逃しを比べるスクリプト。
+"""葉を輪郭で切り抜いた画像で、ピーマンの分類モデルを学習し直し、今のアプリの方法と正答率・見逃しを比べるスクリプト。
 
-学習のときと判定のときで同じ形の画像を渡すために、学習データも ML Kit で切り抜く。
-ML Kit は Android の中でしか動かないので、切り抜きはスマホ（かエミュレーター）で行う（3 の手順）。
+切り抜き方（2026-11-25 から。ML Kit は Nothing Phone (3a) で落ちたため MediaPipe に変更）:
+    1. 葉の検出モデル（leaf_detector.tflite）で葉の枠を見つける（スコアの高い順に最大5枚）
+    2. 枠の中心を「タップ位置」として MediaPipe の Interactive Segmenter（magic_touch.tflite）で葉の輪郭を取る
+    3. 輪郭は枠の中だけを使う（隣の葉や株全体まで選ばれても枠の外は捨てる）。枠の中で葉の割合が 20% 未満なら
+       切り抜き失敗として枠だけを使う
+    MediaPipe は Python でも Android でも同じモデルで動くので、学習用の切り抜きはデスクトップで作る（スマホは不要）。
+    アプリ側は app/.../inference/LeafCropper.java が同じ手順で切り抜く。
 
-切り抜き方（--variants で選ぶ。アプリの SubjectCropper と同じ）:
-    subject_mask  被写体1つずつ、輪郭の外を黒で塗る（iPhone の切り抜きに近い）
-    subject_box   被写体1つずつ、外接枠で切り出すだけ（背景は残る）
-    fg_mask       被写体全部をまとめて、輪郭の外を黒で塗る
-    fg_box        被写体全部の外接枠で切り出すだけ
-    1枚の写真から複数の被写体が出たときは、それぞれを判定して平均（mean）と最大（max）を出す。
-    被写体が見つからなかった写真は、写真全体をそのまま使う。
+比べる切り抜き方（--variants）:
+    subject_mask  葉1枚ずつ、輪郭の外を黒で塗る
+    subject_box   葉1枚ずつ、検出の枠で切り出すだけ（背景は残る。今までの B と同じ形）
+    1枚の写真から複数の葉が出たときは、それぞれを判定して平均（mean）と最大（max）を出す。
+    葉が見つからなかった写真は、写真全体をそのまま使う。
+    （fg_mask / fg_box は以前の ML Kit 版の名残。MediaPipe 版の crop では作らない）
 
 比べる方法（PlantDoc のピーマンの写真 132枚、写真単位の3分割の交差検証。
             分割は tools/train_pepper_disease_detector.py と同じなので、--dis_rows で結果を組み合わせられる）:
-    A           画像全体 → 元の分類モデル（今のアプリ）
-    S0_<切り抜き>  ML Kit で切り抜き → 元の分類モデル（切り抜きだけの効果）
-    S1_<切り抜き>  ML Kit で切り抜き → 切り抜いた画像で学習し直した分類モデル
+    A              画像全体 → 元の分類モデル（今のアプリ）
+    S0_<切り抜き>  切り抜き → 元の分類モデル（切り抜きだけの効果）
+    S1_<切り抜き>  切り抜き → 切り抜いた画像で学習し直した分類モデル
     E_<切り抜き>   S1 と 2クラス検出モデル（C2）の平均（--dis_rows を付けたときだけ）
     しきい値 0.2〜0.5 ごとに、正答率・見逃し・誤検出を出す。
 
 使い方（WSL の GPU 環境。tools/train_pepper_disease_detector.py と同じ環境でよい）:
+    # 0. Interactive Segmenter のモデル（約6MB、Apache 2.0）
+    curl -Lo magic_touch.tflite https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite
+
     # 1. 切り抜く写真を集める（PlantDoc のピーマン 132枚 + PlantVillage 各クラス --n_pv 枚 + 農園の写真）
     python tools/train_pepper_seg_classifier.py prepare --holdout leaf_out/voc/pepper_holdout \\
         --pv pv/raw/color --n_pv 1000 --farm_healthy "/mnt/c/Users/.../農園の健康な写真" --seg_in seg_in
 
-    # 2. アプリを debug ビルドでスマホに入れる（Android Studio の Run、または ./gradlew installDebug）
+    # 2. 切り抜く（CPU で 1回 0.15 秒ほど。2,000枚・葉5枚ずつで 30分ほど）
+    python tools/train_pepper_seg_classifier.py crop --holdout leaf_out/voc/pepper_holdout --seg_in seg_in \\
+        --seg_out seg_out --leaf_detector leaf_out/model/leaf_detector.tflite --segmenter magic_touch.tflite
 
-    # 3. スマホで切り抜く（PC とスマホを USB でつなぎ、USB デバッグを有効にしておく）
-    adb push seg_in /sdcard/Android/data/com.example.cameraapp/files/
-    adb shell am start -n com.example.cameraapp/.tools.SegExportActivity
-    #    画面に「完了」と出たら（2,000枚で 10〜20分ほど）:
-    adb pull /sdcard/Android/data/com.example.cameraapp/files/seg_out seg_out
-
-    # 4. 学習と比較（GPU）
+    # 3. 学習と比較（GPU）
     python tools/train_pepper_seg_classifier.py train --seg_in seg_in --seg_out seg_out \\
         --holdout leaf_out/voc/pepper_holdout --base_model "/mnt/c/Users/.../pepper_model.h5" \\
         --dis_rows dis_out/eval_rows.json --out seg_cls_out --final
@@ -47,6 +49,7 @@ ML Kit は Android の中でしか動かないので、切り抜きはスマホ�
     - 農園の健康な写真（--farm_healthy）は、学習には「健康」として入れ、評価では同じ3分割で
       「何枚を誤って病気と判定したか」だけを別に出す（病気の写真がないので見逃しは測れない）。
     - 画像は 0〜255 のままモデルに渡す（モデル内部に Rescaling(1/255) があるため。アプリと同じ）。
+    - スマホで作った seg_out（ML Kit 版の SegExportActivity の出力）も同じ形式なので、train にそのまま渡せる。
 """
 import argparse, csv, collections, glob, json, os, random, shutil, sys, time
 
@@ -98,6 +101,86 @@ def cmd_prepare(args):
                 shutil.copy(f, f'{d}/farm{n["farm"]:04d}{os.path.splitext(f)[1].lower()}'); n['farm'] += 1
     print('集めた写真:', dict(n))
     print(f'次は adb push {args.seg_in} /sdcard/Android/data/com.example.cameraapp/files/')
+
+
+# ---------------------------------------------------------------- 1b. デスクトップで切り抜く（MediaPipe）
+
+MAX_SIDE = 1024        # 長い辺をここまで縮めてから切り抜く（アプリの LeafCropper と同じ）
+DET_SCORE = 0.3        # 葉の検出のしきい値
+MIN_MASK_IN_BOX = 0.2  # 枠の中で切り抜けた割合がこれ未満なら、切り抜き失敗として枠だけを使う
+
+
+def leaf_crops(det, seg, img, max_leaves):
+    """葉の検出モデルで葉の枠を見つけ、枠の中心を「タップ位置」として Interactive Segmenter で葉を切り抜く。
+
+    返り値: [(枠 (x0, y0, x1, y1), 輪郭の外を黒くした画像, 枠で切り出しただけの画像, 枠の中の葉の割合), ...]
+    輪郭は枠の中だけを使う（隣の葉や株全体まで選ばれても、枠の外は捨てる）。
+    """
+    import mediapipe as mp
+    from mediapipe.tasks.python import vision
+    from mediapipe.tasks.python.components.containers import keypoint as kp
+    a = np.asarray(img)
+    H, W = a.shape[:2]
+    mi = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(a))
+    ds = [d for d in det.detect(mi).detections if d.categories[0].score >= DET_SCORE]
+    ds = sorted(ds, key=lambda d: -d.categories[0].score)[:max_leaves]
+    out = []
+    for d in ds:
+        b = d.bounding_box
+        x0, y0 = max(0, b.origin_x), max(0, b.origin_y)
+        x1, y1 = min(W, b.origin_x + b.width), min(H, b.origin_y + b.height)
+        if x1 - x0 < 16 or y1 - y0 < 16:
+            continue
+        roi = vision.InteractiveSegmenterRegionOfInterest(
+            format=vision.InteractiveSegmenterRegionOfInterest.Format.KEYPOINT,
+            keypoint=kp.NormalizedKeypoint((x0 + x1) / 2 / W, (y0 + y1) / 2 / H))
+        m = seg.segment(mi, roi).category_mask.numpy_view()[y0:y1, x0:x1] == 0  # 0 = 選ばれた物
+        box = a[y0:y1, x0:x1]
+        frac = float(m.mean())
+        masked = box.copy()
+        if frac >= MIN_MASK_IN_BOX:
+            masked[~m] = 0
+        out.append(((x0, y0, x1, y1), Image.fromarray(masked), Image.fromarray(box), frac))
+    return out
+
+
+def cmd_crop(args):
+    from mediapipe.tasks import python as mpt
+    from mediapipe.tasks.python import vision
+    det = vision.ObjectDetector.create_from_options(vision.ObjectDetectorOptions(
+        base_options=mpt.BaseOptions(model_asset_path=args.leaf_detector), max_results=10, score_threshold=0.05))
+    seg = vision.InteractiveSegmenter.create_from_options(vision.InteractiveSegmenterOptions(
+        base_options=mpt.BaseOptions(model_asset_path=args.segmenter), output_category_mask=True,
+        output_confidence_masks=False))
+    files = sorted(f for f in glob.glob(f'{args.seg_in}/**/*', recursive=True)
+                   if os.path.splitext(f)[1].lower() in ('.jpg', '.jpeg', '.png'))
+    shutil.rmtree(args.seg_out, ignore_errors=True)
+    os.makedirs(args.seg_out)
+    n = collections.Counter()
+    t0 = time.time()
+    with open(f'{args.seg_out}/manifest.csv', 'w', newline='', encoding='utf-8') as fp:
+        w = csv.writer(fp)
+        w.writerow('src,kind,index,x0,y0,x1,y1,img_w,img_h,area_frac,mask_file,box_file'.split(','))
+        for i, f in enumerate(files):
+            rel = os.path.relpath(f, args.seg_in).replace(os.sep, '/')
+            img = Image.open(f).convert('RGB')
+            sc = min(1.0, MAX_SIDE / max(img.size))
+            if sc < 1:
+                img = img.resize((round(img.width * sc), round(img.height * sc)), Image.BILINEAR)
+            crops = leaf_crops(det, seg, img, args.max_leaves)
+            if not crops:
+                w.writerow([rel, 'none', 0, 0, 0, 0, 0, img.width, img.height, 0, '', '']); n['葉なし'] += 1
+            stem = os.path.splitext(rel)[0]
+            for j, (b, masked, box, frac) in enumerate(crops):
+                mf, bf = f'{stem}__subject{j}_mask.jpg', f'{stem}__subject{j}_box.jpg'
+                os.makedirs(os.path.dirname(f'{args.seg_out}/{mf}'), exist_ok=True)
+                masked.save(f'{args.seg_out}/{mf}', quality=95)
+                box.save(f'{args.seg_out}/{bf}', quality=95)
+                w.writerow([rel, 'subject', j, *b, img.width, img.height, f'{frac:.4f}', mf, bf])
+                n['葉'] += 1; n['切り抜き失敗（枠だけ）'] += frac < MIN_MASK_IN_BOX
+            if (i + 1) % 200 == 0:
+                print(f'{i + 1} / {len(files)}（{time.time() - t0:.0f} 秒）', flush=True)
+    print(f'完了: {len(files)} 枚、', dict(n))
 
 
 # ---------------------------------------------------------------- 2. 切り抜きの読み込み
@@ -300,10 +383,16 @@ def main():
     common.add_argument('--folds', type=int, default=3)
     common.add_argument('--seed', type=int, default=0, help='分割の乱数。train_pepper_disease_detector.py と同じ 0 にする')
 
-    p = sub.add_parser('prepare', parents=[common], help='スマホで切り抜く写真を集める')
+    p = sub.add_parser('prepare', parents=[common], help='切り抜く写真を集める')
     p.add_argument('--pv', required=True, help='PlantVillage の raw/color フォルダ')
     p.add_argument('--n_pv', type=int, default=1000, help='PlantVillage から各クラス何枚使うか')
     p.add_argument('--farm_healthy', default=None, help='農園で撮った健康なピーマンの写真のフォルダ（任意）')
+
+    c = sub.add_parser('crop', parents=[common], help='デスクトップで葉を切り抜く（MediaPipe）')
+    c.add_argument('--seg_out', default='seg_out', help='切り抜いた画像と manifest.csv の出力先')
+    c.add_argument('--leaf_detector', required=True, help='葉の検出モデル（leaf_detector.tflite）')
+    c.add_argument('--segmenter', required=True, help='Interactive Segmenter のモデル（magic_touch.tflite）')
+    c.add_argument('--max_leaves', type=int, default=5, help='1枚の写真から切り抜く葉の数（検出スコアの高い順）')
 
     t = sub.add_parser('train', parents=[common], help='切り抜いた画像で学習し直して比べる')
     t.add_argument('--seg_out', required=True, help='スマホから adb pull した seg_out')
@@ -322,7 +411,7 @@ def main():
     t.add_argument('--batch_size', type=int, default=16)
     t.add_argument('--final', action='store_true', help='PlantDoc を全部使った最終モデル（tflite）も作る')
     args = ap.parse_args()
-    cmd_prepare(args) if args.cmd == 'prepare' else cmd_train(args)
+    {'prepare': cmd_prepare, 'crop': cmd_crop, 'train': cmd_train}[args.cmd](args)
 
 
 if __name__ == '__main__':

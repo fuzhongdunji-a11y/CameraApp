@@ -723,3 +723,46 @@
 - 学習スクリプトは、偽の切り抜き（中央や左上を切り出したもの）と各1エポックで、最後まで動くことだけを CPU で確認した。
     精度はまだ測っていない。
 - 元のピーマンのモデル（pepper_model.h5）が TensorFlow 2.15 で読めるかは未確認（Keras 3 で保存した .h5 は読めない）。
+
+========================================
+2026-11-25  葉の切り抜きを ML Kit から MediaPipe（葉の検出 + Interactive Segmenter）に置き換え
+========================================
+
+■ 背景
+- 実機（Nothing Phone (3a)）で SegExportActivity を動かすと、Google Play 開発者サービスの ML Kit の切り抜きモジュール
+    （libmediapipe_tasks_jni.so）の中で 1枚目から signal 11 で落ちた（Muse の報告、再起動しても再現）。
+    アプリ側では止められず、本番でも機種によって落ちる恐れがあるため、福重の選択で MediaPipe に切り替えた。
+
+■ app/src/main/java/com/example/cameraapp/inference/LeafCropper.java（新規。SubjectCropper.java は削除）
+- 葉の検出モデルで葉の枠を見つけ（スコア 0.3 以上、高い順に最大5枚）、枠の中心をタップ位置として
+    Interactive Segmenter で葉の輪郭を取る。輪郭は枠の中だけを使い、外を黒で塗る。
+    枠の中の葉の割合が 20% 未満なら枠だけを使う。長い辺は 1024 まで縮める。
+- モデルはアプリに同梱し、CPU で動かす（Google Play 開発者サービスに左右されない）。
+- まだアプリの判定（InferencePipeline）には組み込んでいない。
+
+■ app/src/main/assets
+- leaf_detector.tflite（葉の検出モデル、GPU で 50 エポック学習したもの）と magic_touch.tflite（Interactive Segmenter）を追加。
+
+■ app/build.gradle.kts / app/src/main/AndroidManifest.xml
+- ML Kit の依存と meta-data を外し、com.google.mediapipe:tasks-vision:0.10.14 を追加。
+
+■ app/src/debug/java/com/example/cameraapp/tools/SegExportActivity.java
+- LeafCropper を使うように変更。学習用の切り抜きはデスクトップで作れるので、スマホでも同じ切り抜きになるかの確認用。
+
+■ tools/train_pepper_seg_classifier.py
+- crop を追加: デスクトップで LeafCropper と同じ手順（Python の MediaPipe）で切り抜き、seg_out と manifest.csv を作る。
+    スマホでの切り抜きは不要になった。
+- 説明を MediaPipe 版の手順に書き換えた。
+
+■ 確認したこと（こちらの CPU）
+- PlantDoc のピーマン 132枚 + PlantVillage 12枚 + 写真2枚で crop が動くこと（葉 446枚、切り抜き失敗 1枚。1回 0.15 秒ほど）。
+- 学習し直す前の分類モデル（アプリの pepper_model.tflite）で、132枚の結果:
+    画像全体（今のアプリ）    しきい値 0.4: 正答率 65.9%（見逃し 12、誤検出 33）
+    輪郭で切り抜き（平均）    しきい値 0.3: 正答率 72.7%（見逃し 10、誤検出 26）
+                              しきい値 0.2: 正答率 69.7%（見逃し  7、誤検出 33）
+    枠で切り出し（平均）      しきい値 0.3: 正答率 69.7%（見逃し 13、誤検出 27）
+    しきい値を同じ132枚で見ているので、良く出すぎている可能性がある。
+
+■ 未確認事項
+- Android のビルドと実機での動作は未確認（この環境に Android SDK がない）。
+- 切り抜いた画像で学習し直した結果（train）は、GPU での実行待ち。
