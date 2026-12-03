@@ -34,6 +34,8 @@ import com.example.cameraapp.R;
 import com.example.cameraapp.data.CellResult;
 import com.example.cameraapp.data.ResultRepository;
 import com.example.cameraapp.inference.BestFrameSelector;
+import com.example.cameraapp.inference.CellAggregator;
+import com.example.cameraapp.inference.PepperLeafJudge;
 import com.example.cameraapp.inference.InferencePipeline;
 import com.example.cameraapp.PlantClassifier;
 import com.example.cameraapp.ui.AbnormalListActivity;
@@ -66,6 +68,15 @@ public class MainActivity extends AppCompatActivity {
 
     private PlantClassifier plantClassifier;
     private InferencePipeline pipeline;
+
+    // ピーマンの新しい判定（葉の切り抜き → 学習し直したモデル → 左右反転の平均 → 区画ごとに上位3フレームの平均）。
+    // モデル（assets/pepper_leaf_model.tflite）がなければ null で、今までの判定（画像全体）を使う。
+    private PepperLeafJudge pepperJudge;
+    private final CellAggregator cellAggregator = new CellAggregator();
+    // 判定中のフレームの区画番号（cameraExecutor 上でだけ書き換える）
+    private volatile int judgeCell = -1;
+    private volatile PepperLeafJudge.FrameResult lastPepperFrame;
+    private volatile float lastCellScore;
 
     private Bitmap latestBitmap;
     private String selectedPlant = "ピーマン";
@@ -111,8 +122,17 @@ public class MainActivity extends AppCompatActivity {
 
         try {
             plantClassifier = new PlantClassifier(this, selectedPlant);
+            if ("ピーマン".equals(selectedPlant)) {
+                try {
+                    pepperJudge = new PepperLeafJudge(this);
+                } catch (Exception e) {
+                    Log.w("MainActivity", "ピーマンの新しい判定を使えないため、今までの判定を使います", e);
+                    pepperJudge = null;
+                }
+            }
             // デフォルトで閾値 0.25f の Config が使用されるように InferencePipeline を修正済み
-            pipeline = new InferencePipeline(bmp -> plantClassifier.classifyImage(bmp));
+            pipeline = new InferencePipeline(bmp -> pepperJudge != null
+                    ? classifyPepper(bmp) : plantClassifier.classifyImage(bmp));
             pipeline.setContext(this);
         } catch (Exception e) {
             Log.e("MainActivity", "Init error", e);
@@ -121,6 +141,32 @@ public class MainActivity extends AppCompatActivity {
         loadFieldSettings();
         setupButtons();
         checkPermissionsAndStart();
+    }
+
+    /**
+     * ピーマンの新しい判定。フレームの病気の確率を区画ごとにまとめ、区画のスコアでラベルを決める。
+     * ラベルは区画のスコア（上位3フレームの平均）で決まるので、区画にいる間に一度「病気」になると病気のまま。
+     */
+    private ClassificationResult classifyPepper(Bitmap bmp) {
+        PepperLeafJudge j = pepperJudge;
+        if (j == null) return plantClassifier.classifyImage(bmp);  // 画面を閉じる途中
+        PepperLeafJudge.FrameResult fr = j.judge(bmp);
+        float score = cellAggregator.add(judgeCell, fr.diseaseProb);
+        lastPepperFrame = fr;
+        lastCellScore = score;
+        boolean diseased = CellAggregator.isDiseased(score);
+        float confidence = (diseased ? score : 1f - score) * 100f;
+        return new ClassificationResult(diseased ? "diseased" : "healthy", confidence, fr.diseaseProb);
+    }
+
+    /** 画面に出す、ピーマンの新しい判定の詳細（使っていなければ空文字）。 */
+    private String pepperInfo() {
+        PepperLeafJudge.FrameResult fr = lastPepperFrame;
+        if (pepperJudge == null || fr == null) return "";
+        return String.format(Locale.getDefault(),
+                "\n区画スコア: %.2f（%dフレーム、しきい値 %.2f）\nこのフレーム: %.2f（葉 %d 枚、%d ms）",
+                lastCellScore, cellAggregator.frameCount(), CellAggregator.THRESHOLD,
+                fr.diseaseProb, fr.leaves, fr.millis);
     }
 
     private void uploadTestFile() {
@@ -254,6 +300,7 @@ public class MainActivity extends AppCompatActivity {
             try {
                 if (pipeline != null) {
                     int cellIndex = currentCellIndex;
+                    judgeCell = cellIndex;
 
                     long now = SystemClock.elapsedRealtime();
 
@@ -328,7 +375,8 @@ public class MainActivity extends AppCompatActivity {
                             // 精度を上げるため、判定(Confidence)を小数第3位まで表示するように変更
                             String info = String.format(Locale.getDefault(),
                                     "%s\n判定: %s (%.3f%%)\n緑比率: %.3f (しきい値: %.2f)",
-                                    status, result.getLabel(), result.getConfidence(), result.getGreenRatio(), threshold);
+                                    status, result.getLabel(), result.getConfidence(), result.getGreenRatio(), threshold)
+                                    + pepperInfo();
                             resultTextView.setText(info);
                         }
                     });
@@ -496,5 +544,10 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
         cameraExecutor.shutdown();
         if (plantClassifier != null) plantClassifier.close();
+        if (pepperJudge != null) {
+            PepperLeafJudge j = pepperJudge;
+            pepperJudge = null;
+            j.close();
+        }
     }
 }

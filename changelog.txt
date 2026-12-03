@@ -787,3 +787,27 @@
 ■ 未確認事項
 - GPU での学習と、精度の変化は未確認（Muse に依頼）。
 - 区画（1株）単位で複数フレームをまとめる判定は、アプリへの組み込み時に行う。まだ実装していない。
+
+========================================
+2026-12-03  ピーマンの新しい判定（葉の切り抜き + 学習し直したモデル + 区画ごとのまとめ）をアプリに組み込み
+========================================
+
+■ app/src/main/java/com/example/cameraapp/inference/PepperLeafJudge.java（新規）
+- 1フレームを、LeafCropper で葉を最大5枚切り抜き（輪郭の外は黒）、assets/pepper_leaf_model.tflite で葉ごとに判定し、
+    左右反転した葉の判定と平均して、葉の平均をそのフレームの病気の確率にする。葉がなければ写真全体を判定する。
+- tools/train_pepper_seg_classifier.py の S1f（subject_mask、平均、左右反転あり）と同じ手順。温度スケーリングはかけない。
+
+■ app/src/main/java/com/example/cameraapp/inference/CellAggregator.java（新規）
+- 区画ごとにフレームの確率を集め、高い方から3枚の平均を区画のスコアにする。しきい値は仮に 0.3
+    （132枚の1フレームの評価で正答率 76.5%、見逃し 12/71、誤検出 19/61）。
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- ピーマンで pepper_leaf_model.tflite があるときは、新しい判定を使う。フレームのラベルは区画のスコアで決める
+    （区画にいる間に一度「病気」になると病気のまま）。モデルがなければ今までの判定（画像全体）に戻す。
+- 画面に「区画スコア（フレーム数・しきい値）」と「このフレームの確率（葉の枚数・処理時間）」を表示する。
+
+■ 未確認事項
+- モデル pepper_leaf_model.tflite（デスクトップの seg_cls_out_leaf/final_subject_mask.tflite）はまだ assets に入っていない。
+- Android のビルド・実機での動作・処理時間は未確認（この環境に Android SDK がない）。
+- しきい値 0.3 と上位3枚の平均は、ハウスで撮った動画での確認が必要。
+- OfflineImportActivity（取り込んだ写真の判定）は今までの判定のまま。
