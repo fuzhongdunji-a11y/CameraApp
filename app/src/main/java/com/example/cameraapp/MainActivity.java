@@ -562,12 +562,16 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // 判定中のモデルを別スレッドから閉じるとネイティブ側で落ちることがあるので、
+        // 判定と同じ cameraExecutor で、残っている判定が終わった後に閉じる
+        PlantClassifier pc = plantClassifier;
+        PepperLeafJudge j = pepperJudge;
+        pepperJudge = null;
+        Runnable closeModels = () -> {
+            if (pc != null) pc.close();
+            if (j != null) j.close();
+        };
+        if (!runOnCameraExecutor(closeModels)) closeModels.run();
         cameraExecutor.shutdown();
-        if (plantClassifier != null) plantClassifier.close();
-        if (pepperJudge != null) {
-            PepperLeafJudge j = pepperJudge;
-            pepperJudge = null;
-            j.close();
-        }
     }
 }
