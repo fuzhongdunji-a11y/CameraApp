@@ -131,7 +131,7 @@ public class MainActivity extends AppCompatActivity {
                     pepperJudge = null;
                 }
             }
-            // デフォルトで閾値 0.25f の Config が使用されるように InferencePipeline を修正済み
+            // デフォルトで緑比率のしきい値 0.11f の Config が使用されるように InferencePipeline を修正済み
             pipeline = new InferencePipeline(bmp -> pepperJudge != null
                     ? classifyPepper(bmp) : plantClassifier.classifyImage(bmp));
             pipeline.setContext(this);
@@ -361,7 +361,7 @@ public class MainActivity extends AppCompatActivity {
 
                     runOnUiThread(() -> {
                         if (result != null) {
-                            float threshold = 0.25f;
+                            float threshold = pipeline.getConfig().getGreenThreshold();
                             String savedPath = result.getSavedImagePath();
                             if (savedPath != null) {
                                 // S3 へのアップロードはマップ画面の「クラウドに保存」ボタンで行う

@@ -26,7 +26,7 @@ public class InferencePipeline {
     public static class Config {
         private final float greenThreshold;
         public Config(float greenThreshold) { this.greenThreshold = greenThreshold; }
-        public Config() { this(0.25f); } // 緑色の閾値を 25% に設定
+        public Config() { this(0.11f); } // 緑色の閾値を 11% に設定（2026-12-03 実機で 0.25 では判定が始まらなかったため）
         public float getGreenThreshold() { return greenThreshold; }
     }
 
