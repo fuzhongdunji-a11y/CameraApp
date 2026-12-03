@@ -31,15 +31,17 @@ public class PepperLeafJudge implements AutoCloseable {
 
     public static final String MODEL_ASSET = "pepper_leaf_model.tflite";
     public static final int MAX_LEAVES = 5;
+    public static final int NUM_THREADS = 4;
 
     /** 1フレームの判定結果。 */
     public static class FrameResult {
         public final float diseaseProb;  // 病気の確率（0〜1）
         public final int leaves;         // 判定に使った葉の数（0 なら写真全体で判定）
         public final long millis;        // 処理にかかった時間
+        public final long cropMillis;    // そのうち葉の検出・切り抜きにかかった時間
 
-        FrameResult(float diseaseProb, int leaves, long millis) {
-            this.diseaseProb = diseaseProb; this.leaves = leaves; this.millis = millis;
+        FrameResult(float diseaseProb, int leaves, long millis, long cropMillis) {
+            this.diseaseProb = diseaseProb; this.leaves = leaves; this.millis = millis; this.cropMillis = cropMillis;
         }
     }
 
@@ -51,7 +53,9 @@ public class PepperLeafJudge implements AutoCloseable {
     public PepperLeafJudge(Context context) throws Exception {
         AssetFileDescriptor fd = context.getAssets().openFd(MODEL_ASSET);
         try (FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
-            tflite = new Interpreter(in.getChannel().map(FileChannel.MapMode.READ_ONLY, fd.getStartOffset(), fd.getDeclaredLength()));
+            // 実機で1枚約1.1秒かかったため、CPU の複数コアを使う（判定結果は変わらない）
+            Interpreter.Options opt = new Interpreter.Options().setNumThreads(NUM_THREADS);
+            tflite = new Interpreter(in.getChannel().map(FileChannel.MapMode.READ_ONLY, fd.getStartOffset(), fd.getDeclaredLength()), opt);
         }
         inputSize = tflite.getInputTensor(0).shape()[1];
         cropper = new LeafCropper(context);
@@ -62,6 +66,7 @@ public class PepperLeafJudge implements AutoCloseable {
         long t0 = System.currentTimeMillis();
         Bitmap src = LeafCropper.prepare(frame);
         List<LeafCropper.Crop> crops = cropper.process(src, MAX_LEAVES);
+        long cropMs = System.currentTimeMillis() - t0;
         float sum = 0f;
         if (crops.isEmpty()) {
             sum = probWithFlip(src);
@@ -70,8 +75,9 @@ public class PepperLeafJudge implements AutoCloseable {
             sum /= crops.size();
         }
         long ms = System.currentTimeMillis() - t0;
-        Log.d("PEPPER_JUDGE", String.format(Locale.US, "p=%.3f leaves=%d %dms", sum, crops.size(), ms));
-        return new FrameResult(sum, crops.size(), ms);
+        Log.d("PEPPER_JUDGE", String.format(Locale.US, "p=%.3f leaves=%d %dms (crop %dms, classify %dms)",
+                sum, crops.size(), ms, cropMs, ms - cropMs));
+        return new FrameResult(sum, crops.size(), ms, cropMs);
     }
 
     private float probWithFlip(Bitmap bm) {

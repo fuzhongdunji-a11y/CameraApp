@@ -165,9 +165,9 @@ public class MainActivity extends AppCompatActivity {
         PepperLeafJudge.FrameResult fr = lastPepperFrame;
         if (pepperJudge == null || fr == null) return "";
         return String.format(Locale.getDefault(),
-                "\n区画スコア: %.2f（%dフレーム、しきい値 %.2f）\nこのフレーム: %.2f（葉 %d 枚、%d ms）",
+                "\n区画スコア: %.2f（%dフレーム、しきい値 %.2f）\nこのフレーム: %.2f（葉 %d 枚、%d ms、うち切り抜き %d ms）",
                 lastCellScore, cellAggregator.frameCount(), CellAggregator.THRESHOLD,
-                fr.diseaseProb, fr.leaves, fr.millis);
+                fr.diseaseProb, fr.leaves, fr.millis, fr.cropMillis);
     }
 
     private void uploadTestFile() {
