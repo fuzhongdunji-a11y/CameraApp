@@ -54,6 +54,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import com.example.cameraapp.model.AbnormalRecord;
 import com.example.cameraapp.model.AbnormalRepository;
@@ -245,7 +246,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** 2秒経過前の保存待ちフレーム（病気・異常記録）を保存し、完了後に onDone を UI スレッドで実行する */
     private void flushPendingFrames(@Nullable Runnable onDone) {
-        cameraExecutor.execute(() -> {
+        boolean queued = runOnCameraExecutor(() -> {
             BestFrameSelector.Candidate abnormal = abnormalSelector.flush();
             String abnormalPath = saveAbnormalCandidate(abnormal);
             BestFrameSelector.Candidate disease = diseaseSelector.flush();
@@ -256,6 +257,24 @@ public class MainActivity extends AppCompatActivity {
                 if (onDone != null) onDone.run();
             });
         });
+        // 画面を閉じた後で処理できないときも、戻る処理などは止めない
+        if (!queued && onDone != null) onDone.run();
+    }
+
+    /**
+     * cameraExecutor にタスクを入れる。画面を閉じて executor が止まった後に届いたフレームなどは捨てる
+     * （そのまま execute すると RejectedExecutionException でアプリが落ちる）。入れられたら true。
+     */
+    private boolean runOnCameraExecutor(Runnable task) {
+        ExecutorService ex = cameraExecutor;
+        if (ex == null || ex.isShutdown()) return false;
+        try {
+            ex.execute(task);
+            return true;
+        } catch (RejectedExecutionException e) {
+            Log.w("MainActivity", "画面を閉じた後のため処理を捨てました", e);
+            return false;
+        }
     }
 
     /** 異常記録の候補フレームを保存する（候補がなければ null） */
@@ -296,7 +315,7 @@ public class MainActivity extends AppCompatActivity {
         if (isProcessingFrame) return;
         isProcessingFrame = true;
 
-        cameraExecutor.execute(() -> {
+        boolean queued = runOnCameraExecutor(() -> {
             try {
                 if (pipeline != null) {
                     int cellIndex = currentCellIndex;
@@ -387,6 +406,7 @@ public class MainActivity extends AppCompatActivity {
                 isProcessingFrame = false;
             }
         });
+        if (!queued) isProcessingFrame = false;
     }
 
     private void onAbnormalFrameSaved(int cellIndex, String path, InferencePipeline.Result result) {

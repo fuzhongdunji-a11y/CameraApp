@@ -827,3 +827,17 @@
 
 ■ 未確認事項
 - 実機での動作・処理時間は未確認（スマホが USB でつながっていなかった）。
+========================================
+2026-12-03  画面を閉じた直後にアプリが落ちる不具合を修正
+========================================
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- 実機（ノートPCから入れた版）で、写真の保存後に画面を閉じると RejectedExecutionException で落ちた
+    （onDestroy で cameraExecutor を止めた後に、カメラから届いたフレームを processIncomingBitmap が execute していた）。
+- cameraExecutor へのタスク投入を runOnCameraExecutor にまとめ、止まった後に届いたものは捨てるようにした
+    （processIncomingBitmap と flushPendingFrames の2か所）。投入できなかったときは isProcessingFrame を戻し、
+    flushPendingFrames の onDone（戻る処理など）はそのまま実行する。
+
+■ 未確認事項
+- ビルド・実機での確認は未実施（この環境に Android SDK がない）。
+- 落ちたログの行番号は今のコードと合わないため、ノートPCで入れた版は 31050a3 より前のコードの可能性がある。
