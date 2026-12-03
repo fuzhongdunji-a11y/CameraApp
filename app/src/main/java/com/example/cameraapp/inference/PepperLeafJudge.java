@@ -32,6 +32,11 @@ public class PepperLeafJudge implements AutoCloseable {
     public static final String MODEL_ASSET = "pepper_leaf_model.tflite";
     public static final int MAX_LEAVES = 5;
     public static final int NUM_THREADS = 4;
+    /**
+     * 左右反転した葉も判定して平均するか。実機で分類が葉1枚あたり 0.5〜0.9 秒かかったため、2026-12-03 に止めた。
+     * PlantDoc 132枚の評価（しきい値 0.3）では、反転あり 76.5%（見逃し12、誤検出19）、なし 75.8%（見逃し10、誤検出22）で差は小さい。
+     */
+    public static final boolean USE_FLIP = false;
 
     /** 1フレームの判定結果。 */
     public static class FrameResult {
@@ -69,15 +74,19 @@ public class PepperLeafJudge implements AutoCloseable {
         long cropMs = System.currentTimeMillis() - t0;
         float sum = 0f;
         if (crops.isEmpty()) {
-            sum = probWithFlip(src);
+            sum = probLeaf(src);
         } else {
-            for (LeafCropper.Crop c : crops) sum += probWithFlip(c.masked);
+            for (LeafCropper.Crop c : crops) sum += probLeaf(c.masked);
             sum /= crops.size();
         }
         long ms = System.currentTimeMillis() - t0;
         Log.d("PEPPER_JUDGE", String.format(Locale.US, "p=%.3f leaves=%d %dms (crop %dms, classify %dms)",
                 sum, crops.size(), ms, cropMs, ms - cropMs));
         return new FrameResult(sum, crops.size(), ms, cropMs);
+    }
+
+    private float probLeaf(Bitmap bm) {
+        return USE_FLIP ? probWithFlip(bm) : prob(bm);
     }
 
     private float probWithFlip(Bitmap bm) {
