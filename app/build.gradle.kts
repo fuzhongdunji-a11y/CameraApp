@@ -80,6 +80,8 @@ dependencies {
     implementation(libs.firebase.inappmessaging)
     implementation("org.tensorflow:tensorflow-lite:2.13.0")
     implementation("org.tensorflow:tensorflow-lite-support:0.4.3")
+    // 葉の検出と輪郭での切り抜き（MediaPipe Tasks、Apache 2.0。学習側の mediapipe 0.10.14 と版を合わせる）
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

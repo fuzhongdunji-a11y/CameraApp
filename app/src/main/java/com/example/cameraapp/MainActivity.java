@@ -34,6 +34,8 @@ import com.example.cameraapp.R;
 import com.example.cameraapp.data.CellResult;
 import com.example.cameraapp.data.ResultRepository;
 import com.example.cameraapp.inference.BestFrameSelector;
+import com.example.cameraapp.inference.CellAggregator;
+import com.example.cameraapp.inference.PepperLeafJudge;
 import com.example.cameraapp.inference.InferencePipeline;
 import com.example.cameraapp.PlantClassifier;
 import com.example.cameraapp.ui.AbnormalListActivity;
@@ -52,10 +54,10 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import com.example.cameraapp.model.AbnormalRecord;
 import com.example.cameraapp.model.AbnormalRepository;
-import com.example.cameraapp.yolo.YoloDetector;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -65,9 +67,17 @@ public class MainActivity extends AppCompatActivity {
     private ExecutorService cameraExecutor;
     private FusedLocationProviderClient fusedLocationClient;
 
-    private YoloDetector yoloDetector;
     private PlantClassifier plantClassifier;
     private InferencePipeline pipeline;
+
+    // ピーマンの新しい判定（葉の切り抜き → 学習し直したモデル → 左右反転の平均 → 区画ごとに上位3フレームの平均）。
+    // モデル（assets/pepper_leaf_model.tflite）がなければ null で、今までの判定（画像全体）を使う。
+    private PepperLeafJudge pepperJudge;
+    private final CellAggregator cellAggregator = new CellAggregator();
+    // 判定中のフレームの区画番号（cameraExecutor 上でだけ書き換える）
+    private volatile int judgeCell = -1;
+    private volatile PepperLeafJudge.FrameResult lastPepperFrame;
+    private volatile float lastCellScore;
 
     private Bitmap latestBitmap;
     private String selectedPlant = "ピーマン";
@@ -112,10 +122,18 @@ public class MainActivity extends AppCompatActivity {
         currentCellIndex = getIntent().getIntExtra("cell_index", 1);
 
         try {
-            yoloDetector = new YoloDetector(this);
             plantClassifier = new PlantClassifier(this, selectedPlant);
-            // デフォルトで閾値 0.25f の Config が使用されるように InferencePipeline を修正済み
-            pipeline = new InferencePipeline(yoloDetector, bmp -> plantClassifier.classifyImage(bmp));
+            if ("ピーマン".equals(selectedPlant)) {
+                try {
+                    pepperJudge = new PepperLeafJudge(this);
+                } catch (Exception e) {
+                    Log.w("MainActivity", "ピーマンの新しい判定を使えないため、今までの判定を使います", e);
+                    pepperJudge = null;
+                }
+            }
+            // デフォルトで緑比率のしきい値 0.11f の Config が使用されるように InferencePipeline を修正済み
+            pipeline = new InferencePipeline(bmp -> pepperJudge != null
+                    ? classifyPepper(bmp) : plantClassifier.classifyImage(bmp));
             pipeline.setContext(this);
         } catch (Exception e) {
             Log.e("MainActivity", "Init error", e);
@@ -124,6 +142,32 @@ public class MainActivity extends AppCompatActivity {
         loadFieldSettings();
         setupButtons();
         checkPermissionsAndStart();
+    }
+
+    /**
+     * ピーマンの新しい判定。フレームの病気の確率を区画ごとにまとめ、区画のスコアでラベルを決める。
+     * ラベルは区画のスコア（上位3フレームの平均）で決まるので、区画にいる間に一度「病気」になると病気のまま。
+     */
+    private ClassificationResult classifyPepper(Bitmap bmp) {
+        PepperLeafJudge j = pepperJudge;
+        if (j == null) return plantClassifier.classifyImage(bmp);  // 画面を閉じる途中
+        PepperLeafJudge.FrameResult fr = j.judge(bmp);
+        float score = cellAggregator.add(judgeCell, fr.diseaseProb);
+        lastPepperFrame = fr;
+        lastCellScore = score;
+        boolean diseased = CellAggregator.isDiseased(score);
+        float confidence = (diseased ? score : 1f - score) * 100f;
+        return new ClassificationResult(diseased ? "diseased" : "healthy", confidence, fr.diseaseProb);
+    }
+
+    /** 画面に出す、ピーマンの新しい判定の詳細（使っていなければ空文字）。 */
+    private String pepperInfo() {
+        PepperLeafJudge.FrameResult fr = lastPepperFrame;
+        if (pepperJudge == null || fr == null) return "";
+        return String.format(Locale.getDefault(),
+                "\n区画スコア: %.2f（%dフレーム、しきい値 %.2f）\nこのフレーム: %.2f（葉 %d 枚、%d ms、うち切り抜き %d ms）",
+                lastCellScore, cellAggregator.frameCount(), CellAggregator.THRESHOLD,
+                fr.diseaseProb, fr.leaves, fr.millis, fr.cropMillis);
     }
 
     private void uploadTestFile() {
@@ -202,7 +246,7 @@ public class MainActivity extends AppCompatActivity {
 
     /** 2秒経過前の保存待ちフレーム（病気・異常記録）を保存し、完了後に onDone を UI スレッドで実行する */
     private void flushPendingFrames(@Nullable Runnable onDone) {
-        cameraExecutor.execute(() -> {
+        boolean queued = runOnCameraExecutor(() -> {
             BestFrameSelector.Candidate abnormal = abnormalSelector.flush();
             String abnormalPath = saveAbnormalCandidate(abnormal);
             BestFrameSelector.Candidate disease = diseaseSelector.flush();
@@ -213,6 +257,24 @@ public class MainActivity extends AppCompatActivity {
                 if (onDone != null) onDone.run();
             });
         });
+        // 画面を閉じた後で処理できないときも、戻る処理などは止めない
+        if (!queued && onDone != null) onDone.run();
+    }
+
+    /**
+     * cameraExecutor にタスクを入れる。画面を閉じて executor が止まった後に届いたフレームなどは捨てる
+     * （そのまま execute すると RejectedExecutionException でアプリが落ちる）。入れられたら true。
+     */
+    private boolean runOnCameraExecutor(Runnable task) {
+        ExecutorService ex = cameraExecutor;
+        if (ex == null || ex.isShutdown()) return false;
+        try {
+            ex.execute(task);
+            return true;
+        } catch (RejectedExecutionException e) {
+            Log.w("MainActivity", "画面を閉じた後のため処理を捨てました", e);
+            return false;
+        }
     }
 
     /** 異常記録の候補フレームを保存する（候補がなければ null） */
@@ -253,10 +315,11 @@ public class MainActivity extends AppCompatActivity {
         if (isProcessingFrame) return;
         isProcessingFrame = true;
 
-        cameraExecutor.execute(() -> {
+        boolean queued = runOnCameraExecutor(() -> {
             try {
                 if (pipeline != null) {
                     int cellIndex = currentCellIndex;
+                    judgeCell = cellIndex;
 
                     long now = SystemClock.elapsedRealtime();
 
@@ -298,7 +361,7 @@ public class MainActivity extends AppCompatActivity {
 
                     runOnUiThread(() -> {
                         if (result != null) {
-                            float threshold = 0.25f;
+                            float threshold = pipeline.getConfig().getGreenThreshold();
                             String savedPath = result.getSavedImagePath();
                             if (savedPath != null) {
                                 // S3 へのアップロードはマップ画面の「クラウドに保存」ボタンで行う
@@ -331,7 +394,8 @@ public class MainActivity extends AppCompatActivity {
                             // 精度を上げるため、判定(Confidence)を小数第3位まで表示するように変更
                             String info = String.format(Locale.getDefault(),
                                     "%s\n判定: %s (%.3f%%)\n緑比率: %.3f (しきい値: %.2f)",
-                                    status, result.getLabel(), result.getConfidence(), result.getGreenRatio(), threshold);
+                                    status, result.getLabel(), result.getConfidence(), result.getGreenRatio(), threshold)
+                                    + pepperInfo();
                             resultTextView.setText(info);
                         }
                     });
@@ -342,6 +406,7 @@ public class MainActivity extends AppCompatActivity {
                 isProcessingFrame = false;
             }
         });
+        if (!queued) isProcessingFrame = false;
     }
 
     private void onAbnormalFrameSaved(int cellIndex, String path, InferencePipeline.Result result) {
@@ -497,7 +562,16 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // 判定中のモデルを別スレッドから閉じるとネイティブ側で落ちることがあるので、
+        // 判定と同じ cameraExecutor で、残っている判定が終わった後に閉じる
+        PlantClassifier pc = plantClassifier;
+        PepperLeafJudge j = pepperJudge;
+        pepperJudge = null;
+        Runnable closeModels = () -> {
+            if (pc != null) pc.close();
+            if (j != null) j.close();
+        };
+        if (!runOnCameraExecutor(closeModels)) closeModels.run();
         cameraExecutor.shutdown();
-        if (plantClassifier != null) plantClassifier.close();
     }
 }

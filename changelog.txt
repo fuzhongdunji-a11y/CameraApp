@@ -550,3 +550,352 @@
 ■ 未確認事項
 - 判定ごとの確信度（%）と、ピーマン以外の作物での実機確認は未確認。
 - 圃場（ハウス内）で撮った画像での精度は未評価。
+
+========================================
+2026-11-16  W&B に記録しながら分類モデルを追加学習するスクリプトを追加
+========================================
+
+■ tools/train_wandb.py（新規）
+- 2025/学習用/trainnig.py と同じ2段階の追加学習（判定の層だけ → DenseNet121 の後半も）を行い、
+    Weights & Biases（W&B）に次を記録する。
+    - エポックごとの loss / accuracy / val_loss / val_accuracy（2段階を通した通し番号）
+    - 学習後の検証データの正解率・マクロ平均F1・2値（健康 / それ以外）の適合率・再現率・F1・見逃し・誤検出
+    - 混同行列、クラス別の表
+    - 間違えた画像の一覧（元画像・Grad-CAM・予測・確率。確信度が高いのに間違えたものから順に）
+    - 学習済みモデル（.h5、--export_tflite で .tflite も）を W&B の Artifact として保存
+- 元のスクリプトからの変更点:
+    - 2段階目で DenseNet121 自体の trainable も True にする（入れ子のモデルは親が False のままだと、
+      Keras のバージョンによっては中の層が学習されないため）。
+    - 2段階目でも BatchNormalization 層は固定する。
+    - 学習データの拡張（--augment none / light / strong）を追加。読み込み時にかけるのでモデルには入らない。
+    - 早期終了（--patience）、テストデータでの評価（--test）、tflite の書き出しと精度確認（--export_tflite）を追加。
+- 画像は 0〜255 のまま渡す（モデル内部の Rescaling に任せる。アプリと同じ）。
+
+■ tools/sweep_pepper.yaml（新規）
+- W&B Sweep でピーマンの学習率・学習させる層数・データ拡張の組み合わせを自動で探索する設定。
+    指標は検証データのマクロ平均F1（valid/macro_f1）。
+
+■ .gitignore
+- train_out/、wandb/ を追加。
+
+■ 未確認事項
+- 乱数で作ったダミー画像と、同じ構成で重みが乱数のダミーモデルで、W&B をオフラインにして最後まで動くことを確認
+    （TensorFlow 2.21 / wandb 0.31）。実際の学習データと W&B のサイトへの送信は未確認。
+- 福重の PC の TensorFlow のバージョンは未確認。
+
+========================================
+2026-11-17  PlantDoc（背景のある実環境の葉）を評価用フォルダに変換するスクリプトを追加
+========================================
+
+■ tools/prepare_plantdoc.py（新規）
+- PlantDoc（pratikkayal/PlantDoc-Object-Detection-Dataset、CC BY 4.0）を GitHub から zip でダウンロードし、
+    枠（バウンディングボックス）ごとに葉を切り出して、学習データと同じ <作物>/<クラス>/ の構成で保存する。
+    出力: plantdoc_crops/train、plantdoc_crops/test、plantdoc_crops/manifest.csv（切り出し元の一覧）。
+- 「〜 leaf」だけのクラスは healthy に、モデルにある病気はそのクラスに入れる。
+    PlantDoc にないクラスは空フォルダを作り、evaluate_models.py のクラス番号とモデルの出力をそろえる。
+- --like に学習データの valid フォルダを渡すと、クラスのフォルダ名をそこに合わせる（キーワードで対応付け）。
+- トマトのモデルにない病気（細菌性斑点病・セプトリア・モザイク・黄化葉巻・ハダニ）は extra/ に分けて保存。
+- 画像サイズがアノテーションと違うもの: EXIF の回転で合うものは回転、縮小されたものは枠を拡大縮小して切り出す。
+    同じファイル名に別画像のアノテーションが混ざっているもの（2枠）と、短い辺が 32 ピクセル未満の枠は使わない。
+- ファイル名に Windows で使えない文字（? など）があるため、zip は展開せずに直接読む。
+
+■ .gitignore
+- plantdoc_src/、plantdoc_crops/ を追加。
+
+■ 確認したこと
+- git clone した PlantDoc で全作物を変換（約40秒）。切り出した画像を目で確認。
+- アプリの tflite（学習し直す前のもの）を evaluate_models.py で評価した結果（PlantDoc の train と test は
+    どちらもアプリのモデルの学習に使っていないので、両方とも評価に使える）:
+    ピーマン 正解率 68.8%（train、557枚）/ 80.8%（test、26枚）。元の検証データでは 99.3%。
+    他の作物も 3〜75% に下がった（モモは 589枚中 572枚を病気と判定）。
+
+■ 未確認事項
+- この環境からは GitHub の zip のダウンロードがネットワーク制限で 403 になるため、--download は未確認
+    （同じ構成の zip と、git clone したフォルダからの変換は確認済み）。
+- 福重の train/valid のフォルダ名はピーマンとトマトしか確認していない。他の作物は --like で合わせるのがおすすめ。
+- PlantDoc はラベルの誤りが報告されているデータセットで、健康の葉に病気らしい葉が混ざっていることがある。
+
+========================================
+2026-11-18  アプリから YOLO（yolo_plant_detect.tflite）を外す
+========================================
+
+■ 外した理由
+- yolo_plant_detect.tflite は出力が 80 クラス（84×8400）の汎用の物体検出モデル（COCO：人・車・花瓶など）で、
+    葉を検出できなかった（PlantDoc のピーマンの写真 12 枚で「花瓶」「人」「鳥」などと判定）。
+- アプリでは YoloDetector を作るだけで detect() はどこからも呼ばれておらず、判定にも枠の表示にも使われていなかった。
+- 出力の形から Ultralytics の YOLO の学習済みモデルと思われ、そのライセンス（AGPL-3.0）は商用アプリでの配布に条件がある。
+
+■ 変更内容
+- app/src/main/assets/yolo_plant_detect.tflite を削除。
+- yolo/YoloDetector.java、yolo/BoundingBoxView.java、yolo/BoxData.java を削除。
+- activity_main.xml の BoundingBoxView（高さ 1dp で表示されていなかった）を削除。
+- InferencePipeline のコンストラクタから YoloDetector の引数を削除。MainActivity・OfflineImportActivity の呼び出しも合わせて変更。
+- CropUtils.crop() を、YOLO の結果ではなく RectF（左上・右下）で切り出す形に変更（葉の検出モデルで使う予定）。
+
+■ 元に戻す方法
+- この変更は 1 つのコミットにまとめてある。git revert <このコミット> で元に戻せる。
+    外す前の状態はコミット 3c5323e。
+
+■ 未確認事項
+- この環境には Android SDK がないため、ビルドは未確認。
+
+========================================
+2026-11-18  葉の検出モデル（MediaPipe Model Maker）の学習・評価スクリプトを追加
+========================================
+
+■ tools/train_leaf_detector.py（新規）
+- PlantDoc の葉の枠を「leaf」1クラスの Pascal VOC に変換し、MediaPipe Model Maker（Apache 2.0）で
+    葉の検出モデルを学習して leaf_detector.tflite に書き出す。
+- ピーマンが写っている画像（132枚）は学習に使わず pepper_holdout に分ける（切り出しの効果の評価用）。
+- Python 3.11 の別環境で mediapipe==0.10.14 に固定して使う（固定しないと合わない版が入った）。Windows では動かない。
+
+■ tools/evaluate_leaf_crop.py（新規）
+- pepper_holdout の写真で、分類モデルに「画像全体」を渡す場合と「検出した葉を切り出して」渡す場合の正答率を比べる。
+
+■ .gitignore
+- leaf_out/ を追加。
+
+■ 確認したこと（CPU で 30 エポック、約80分）
+- 検出モデルの検証（ピーマン以外の PlantDoc test 219枚）: AP50 0.882、AP 0.620。
+- ピーマンの保留画像 132枚（病気 71 / 健康 61）、アプリの pepper_model.tflite（学習し直す前のもの）、検出のしきい値 0.3:
+    画像全体                         正答率 65.9%（見逃し 12、誤検出 33）
+    検出1位の葉だけ                   正答率 69.7%（見逃し 21、誤検出 19）
+    検出した葉（最大5枚）の平均       正答率 75.8%（見逃し 17、誤検出 15）
+    検出した葉のどれかが病気なら病気 正答率 65.9%（見逃し  8、誤検出 37）
+- ピーマンの葉の検出率（正解の枠と IoU 0.5 以上）は 58.9%。
+
+■ 未確認事項
+- アプリへの組み込み（検出 → 切り出し → 分類）はまだ行っていない。
+- PlantDoc で学習し直した分類モデル（71c4ly1v など）での評価は未実施。保留画像の一部がその学習に使われているため、
+    そのまま評価すると結果が良く出すぎる。
+- 132枚での比較なので、差には数ポイントの誤差がある。
+
+========================================
+2026-11-18  ピーマンの病気/健康を検出するモデル（Model Maker）の学習・比較スクリプトを追加
+========================================
+
+■ tools/train_pepper_disease_detector.py（新規）
+- PlantVillage のピーマン（葉の外接枠は色から自動で付ける）と PlantDoc のピーマンで、
+    「pepper_spot / pepper_healthy」の2クラス検出モデルを MediaPipe Model Maker で学習する。
+- PlantDoc の写真は写真単位で k 分割（既定 3）し、交差検証で次の方法の正答率・見逃し・誤検出を比べる:
+    A 画像全体 → 分類モデル（今のアプリ）、B 葉を切り出し → 分類モデル、C/C2 2クラス検出モデル、E B と C2 の平均。
+    しきい値 0.2〜0.5 ごとに出すので、見逃しを減らしたいときのしきい値を選べる。
+- --final で、PlantDoc を全部使った最終モデルも作る。
+- 今後の本番の学習はデスクトップの GPU（RTX 4070、WSL）で行う（福重の指示、2026-11-18）。
+
+■ .gitignore
+- dis_out/、pv/ を追加。
+
+■ 未確認事項
+- GPU 環境（TensorFlow 2.15 の GPU 版）での実行は未確認。こちらでは CPU で各20エポック・PlantVillage 各300枚で試している。
+
+========================================
+2026-11-19  ML Kit の被写体の切り抜きで葉を切り出し、分類モデルを学習し直すスクリプトを追加
+========================================
+
+■ app/build.gradle.kts / app/src/main/AndroidManifest.xml
+- ML Kit Subject Segmentation（play-services-mlkit-subject-segmentation:16.0.0-beta1、ベータ版）を追加。
+- 切り抜きのモデルをインストール時に取得する meta-data（subject_segment）を追加。
+
+■ app/src/main/java/com/example/cameraapp/inference/SubjectCropper.java（新規）
+- 写真から被写体全部（fg）と被写体1つずつ（subject、面積の大きい順に最大5個）を切り出す。
+- 切り出し方は「輪郭の外を黒で塗る（mask）」と「外接枠で切り出すだけ（box）」の2通り。
+- まだアプリの判定（InferencePipeline）には組み込んでいない。
+
+■ app/src/debug/（新規。debug ビルドだけに入る）
+- tools/SegExportActivity.java: files/seg_in の写真を一括で切り抜き、files/seg_out に画像と manifest.csv を書き出す。
+    adb shell am start -n com.example.cameraapp/.tools.SegExportActivity で起動する。
+- AndroidManifest.xml: 上の画面を exported="true" で登録。
+
+■ tools/train_pepper_seg_classifier.py（新規）
+- prepare: スマホで切り抜く写真（PlantDoc のピーマン 132枚、PlantVillage、農園の健康な写真）を seg_in に集める。
+- train: 切り抜いた画像で元の分類モデルから学習し直し、写真単位の3分割で
+    A（画像全体・今のアプリ）、S0（切り抜き → 元のモデル）、S1（切り抜き → 学習し直したモデル）、
+    E（S1 と 2クラス検出モデルの C2 の平均）の正答率・見逃し・誤検出を、しきい値 0.2〜0.5 ごとに出す。
+- 分割は train_pepper_disease_detector.py と同じ（seed 0）なので、その eval_rows.json と組み合わせられる。
+- 農園の健康な写真は学習に「健康」として入れ、評価では誤検出の枚数だけを別に出す。
+
+■ .gitignore
+- seg_in/、seg_out/、seg_cls_out/、__pycache__/ を追加。
+
+■ 未確認事項
+- Android のビルドは未確認（この環境に Android SDK がない）。ML Kit の切り抜きの実機での動作も未確認。
+- 学習スクリプトは、偽の切り抜き（中央や左上を切り出したもの）と各1エポックで、最後まで動くことだけを CPU で確認した。
+    精度はまだ測っていない。
+- 元のピーマンのモデル（pepper_model.h5）が TensorFlow 2.15 で読めるかは未確認（Keras 3 で保存した .h5 は読めない）。
+
+========================================
+2026-11-25  葉の切り抜きを ML Kit から MediaPipe（葉の検出 + Interactive Segmenter）に置き換え
+========================================
+
+■ 背景
+- 実機（Nothing Phone (3a)）で SegExportActivity を動かすと、Google Play 開発者サービスの ML Kit の切り抜きモジュール
+    （libmediapipe_tasks_jni.so）の中で 1枚目から signal 11 で落ちた（Muse の報告、再起動しても再現）。
+    アプリ側では止められず、本番でも機種によって落ちる恐れがあるため、福重の選択で MediaPipe に切り替えた。
+
+■ app/src/main/java/com/example/cameraapp/inference/LeafCropper.java（新規。SubjectCropper.java は削除）
+- 葉の検出モデルで葉の枠を見つけ（スコア 0.3 以上、高い順に最大5枚）、枠の中心をタップ位置として
+    Interactive Segmenter で葉の輪郭を取る。輪郭は枠の中だけを使い、外を黒で塗る。
+    枠の中の葉の割合が 20% 未満なら枠だけを使う。長い辺は 1024 まで縮める。
+- モデルはアプリに同梱し、CPU で動かす（Google Play 開発者サービスに左右されない）。
+- まだアプリの判定（InferencePipeline）には組み込んでいない。
+
+■ app/src/main/assets
+- leaf_detector.tflite（葉の検出モデル、GPU で 50 エポック学習したもの）と magic_touch.tflite（Interactive Segmenter）を追加。
+
+■ app/build.gradle.kts / app/src/main/AndroidManifest.xml
+- ML Kit の依存と meta-data を外し、com.google.mediapipe:tasks-vision:0.10.14 を追加。
+
+■ app/src/debug/java/com/example/cameraapp/tools/SegExportActivity.java
+- LeafCropper を使うように変更。学習用の切り抜きはデスクトップで作れるので、スマホでも同じ切り抜きになるかの確認用。
+
+■ tools/train_pepper_seg_classifier.py
+- crop を追加: デスクトップで LeafCropper と同じ手順（Python の MediaPipe）で切り抜き、seg_out と manifest.csv を作る。
+    スマホでの切り抜きは不要になった。
+- 説明を MediaPipe 版の手順に書き換えた。
+
+■ 確認したこと（こちらの CPU）
+- PlantDoc のピーマン 132枚 + PlantVillage 12枚 + 写真2枚で crop が動くこと（葉 446枚、切り抜き失敗 1枚。1回 0.15 秒ほど）。
+- 学習し直す前の分類モデル（アプリの pepper_model.tflite）で、132枚の結果:
+    画像全体（今のアプリ）    しきい値 0.4: 正答率 65.9%（見逃し 12、誤検出 33）
+    輪郭で切り抜き（平均）    しきい値 0.3: 正答率 72.7%（見逃し 10、誤検出 26）
+                              しきい値 0.2: 正答率 69.7%（見逃し  7、誤検出 33）
+    枠で切り出し（平均）      しきい値 0.3: 正答率 69.7%（見逃し 13、誤検出 27）
+    しきい値を同じ132枚で見ているので、良く出すぎている可能性がある。
+
+■ 未確認事項
+- Android のビルドと実機での動作は未確認（この環境に Android SDK がない）。
+- 切り抜いた画像で学習し直した結果（train）は、GPU での実行待ち。
+
+========================================
+2026-12-03  切り抜いた葉の学習ラベルを葉ごとに付け、左右反転の評価を追加
+========================================
+
+■ tools/train_pepper_seg_classifier.py
+- --leaf_labels box（既定）: PlantDoc の切り抜いた葉を正解の枠（葉ごとに病気/健康の印）と IoU（--iou、既定 0.3）で
+    照らし合わせ、葉ごとのラベルで学習する。重ならない葉は、健康な写真なら健康、病気の写真なら学習に使わない。
+    --leaf_labels photo で以前のやり方（写真のラベルを全部の葉に付ける）に戻せる。
+- 評価に S0f / S1f を追加: 左右反転した葉も判定して平均する（テスト時の拡張）。
+- 結果の設定欄に leaf_labels と iou を追加。
+
+■ 確認したこと（こちらの CPU、Keras 3 の試し用モデルで1エポック。精度は意味のない値）
+- 最後まで動くこと。132枚の切り抜き（MediaPipe）では、枠と照合できた葉: 病気 145 / 健康 151、
+    健康な写真で照合できず健康とした葉 70、病気の写真で照合できず学習から外した葉 64。
+- 病気の写真の中に「健康」の印の付いた葉はなかった（PlantDoc は病気の写真では病気の葉だけに枠を付けている）。
+    そのため、この変更の効果は「病気の写真の、印のない葉（健康かもしれない葉）を病気として学習しない」ことになる。
+
+■ 未確認事項
+- GPU での学習と、精度の変化は未確認（Muse に依頼）。
+- 区画（1株）単位で複数フレームをまとめる判定は、アプリへの組み込み時に行う。まだ実装していない。
+
+========================================
+2026-12-03  ピーマンの新しい判定（葉の切り抜き + 学習し直したモデル + 区画ごとのまとめ）をアプリに組み込み
+========================================
+
+■ app/src/main/java/com/example/cameraapp/inference/PepperLeafJudge.java（新規）
+- 1フレームを、LeafCropper で葉を最大5枚切り抜き（輪郭の外は黒）、assets/pepper_leaf_model.tflite で葉ごとに判定し、
+    左右反転した葉の判定と平均して、葉の平均をそのフレームの病気の確率にする。葉がなければ写真全体を判定する。
+- tools/train_pepper_seg_classifier.py の S1f（subject_mask、平均、左右反転あり）と同じ手順。温度スケーリングはかけない。
+
+■ app/src/main/java/com/example/cameraapp/inference/CellAggregator.java（新規）
+- 区画ごとにフレームの確率を集め、高い方から3枚の平均を区画のスコアにする。しきい値は仮に 0.3
+    （132枚の1フレームの評価で正答率 76.5%、見逃し 12/71、誤検出 19/61）。
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- ピーマンで pepper_leaf_model.tflite があるときは、新しい判定を使う。フレームのラベルは区画のスコアで決める
+    （区画にいる間に一度「病気」になると病気のまま）。モデルがなければ今までの判定（画像全体）に戻す。
+- 画面に「区画スコア（フレーム数・しきい値）」と「このフレームの確率（葉の枚数・処理時間）」を表示する。
+
+■ 未確認事項
+- モデル pepper_leaf_model.tflite（デスクトップの seg_cls_out_leaf/final_subject_mask.tflite）はまだ assets に入っていない。
+- Android のビルド・実機での動作・処理時間は未確認（この環境に Android SDK がない）。
+- しきい値 0.3 と上位3枚の平均は、ハウスで撮った動画での確認が必要。
+- OfflineImportActivity（取り込んだ写真の判定）は今までの判定のまま。
+
+========================================
+2026-12-03  ピーマンの新しいモデルを assets に追加
+========================================
+
+■ app/src/main/assets/pepper_leaf_model.tflite（新規）
+- 2026-12-03 にデスクトップ（RTX 4070、WSL）で学習した seg_cls_out_leaf/final_subject_mask.tflite をそのままコピー。
+    sha256: 207780e558482e22b491e24a6789ace9389ae4e27e4d8aef4aad0f845a172a1c
+- 交差検証（PlantDoc 132枚）の S1f: しきい値 0.3 で正答率 76.5%（見逃し 12/71、誤検出 19/61）、
+    しきい値 0.5 で正答率 81.1%（見逃し 16/71、誤検出 9/61）。
+
+■ 確認したこと
+- コミット 31050a3 のコードとこのモデルで、debug ビルド（assembleDebug）が成功。コードの修正はなし。
+
+■ 未確認事項
+- 実機での動作・処理時間は未確認（スマホが USB でつながっていなかった）。
+========================================
+2026-12-03  画面を閉じた直後にアプリが落ちる不具合を修正
+========================================
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- 実機（ノートPCから入れた版）で、写真の保存後に画面を閉じると RejectedExecutionException で落ちた
+    （onDestroy で cameraExecutor を止めた後に、カメラから届いたフレームを processIncomingBitmap が execute していた）。
+- cameraExecutor へのタスク投入を runOnCameraExecutor にまとめ、止まった後に届いたものは捨てるようにした
+    （processIncomingBitmap と flushPendingFrames の2か所）。投入できなかったときは isProcessingFrame を戻し、
+    flushPendingFrames の onDone（戻る処理など）はそのまま実行する。
+
+■ 未確認事項
+- ビルド・実機での確認は未実施（この環境に Android SDK がない）。
+- 落ちたログの行番号は今のコードと合わないため、ノートPCで入れた版は 31050a3 より前のコードの可能性がある。
+
+========================================
+2026-12-03  画面を閉じるときのモデルの閉じ方を変更
+========================================
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- onDestroy で、判定中でもメインスレッドから plantClassifier と pepperJudge を閉じていたため、
+    判定と重なるとネイティブ側で落ちるおそれがあった（コードを読んでの指摘。再現はしていない）。
+- モデルを閉じる処理を cameraExecutor に入れ、残っている判定が終わった後に閉じてから shutdown するようにした。
+    executor に入れられないときはその場で閉じる。
+
+■ 未確認事項
+- ビルド・実機での確認は未実施。
+
+========================================
+2026-12-03  緑比率のしきい値を 0.25 から 0.11 に変更
+========================================
+
+■ app/src/main/java/com/example/cameraapp/inference/InferencePipeline.java
+- Config の既定の緑比率しきい値を 0.25 → 0.11 に変更。実機（ハウス）で 0.25 では「緑不足」になり判定が始まらなかったため（福重さんの指定）。
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- 画面の「緑比率 (しきい値)」表示と「緑不足」の判断に使う値を、固定の 0.25 から pipeline の設定値を読む形に変更（判定と表示がずれないように）。
+
+■ 未確認事項
+- ビルド・実機での確認は未実施。
+- 0.11 で葉以外が多く写ったフレームも判定されるため、誤検出が増えないか実機で確認が必要。
+- 区画スコアのしきい値（CellAggregator の 0.3）は変えていない。
+
+========================================
+2026-12-03  ピーマンの新しい判定を速くする（スレッド数の設定と時間の内訳表示）
+========================================
+
+■ app/src/main/java/com/example/cameraapp/inference/PepperLeafJudge.java
+- 実機（Nothing Phone (3a)、debug 版）で 葉3枚 3267 ms、葉4枚 4503 ms（1枚あたり約1.1秒）かかったため、
+    分類モデルの Interpreter を4スレッドで動かすようにした（NUM_THREADS = 4。判定結果は変わらない）。
+- 1フレームの時間のうち、葉の検出・切り抜きにかかった時間（cropMillis）を記録し、PEPPER_JUDGE のログに
+    「crop ○ms, classify ○ms」として出す。
+
+■ app/src/main/java/com/example/cameraapp/MainActivity.java
+- 画面の「このフレーム」の行に「うち切り抜き ○ ms」を追加。
+
+■ 未確認事項
+- ビルド・実機での速さは未確認。まだ遅ければ、内訳を見て左右反転をやめる・葉の上限を減らすなどを検討する。
+
+========================================
+2026-12-03  ピーマンの新しい判定で左右反転をやめる（速さのため）
+========================================
+
+■ app/src/main/java/com/example/cameraapp/inference/PepperLeafJudge.java
+- 4スレッド化後の実機ログ（6フレーム）：葉2枚 1919〜2623 ms、葉3枚 2952〜3548 ms。
+    うち分類が葉1枚あたり約0.5〜0.9秒（元の葉と左右反転の2回）、切り抜きが約0.35秒。
+- USE_FLIP（既定 false）を追加し、左右反転の判定をやめた。分類の回数が半分になる。
+    PlantDoc 132枚の評価（しきい値 0.3）では、反転あり 76.5%（見逃し12、誤検出19）、なし 75.8%（見逃し10、誤検出22）。
+    見逃しはなしの方が少ない。
+
+■ 未確認事項
+- ビルド・実機での速さは未確認。
