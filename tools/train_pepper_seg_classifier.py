@@ -21,7 +21,13 @@
     S0_<切り抜き>  切り抜き → 元の分類モデル（切り抜きだけの効果）
     S1_<切り抜き>  切り抜き → 切り抜いた画像で学習し直した分類モデル
     E_<切り抜き>   S1 と 2クラス検出モデル（C2）の平均（--dis_rows を付けたときだけ）
+    S0f / S1f      S0 / S1 で、左右反転した葉も判定して平均したもの（テスト時の拡張。学習は同じ）
     しきい値 0.2〜0.5 ごとに、正答率・見逃し・誤検出を出す。
+
+葉ごとの学習ラベル（--leaf_labels、2026-12-03 から既定は box）:
+    PlantDoc は葉ごとに「病気 / 健康」の正解の枠がある。切り抜いた葉をその枠と IoU で照らし合わせ、
+    葉ごとのラベルで学習する。以前（photo）は「病気の写真から切り抜いた葉は全部病気」として学習していたため、
+    病気の写真に写った健康な葉も病気として覚えていた。評価は今までどおり写真単位（写真のラベル）で行う。
 
 使い方（WSL の GPU 環境。tools/train_pepper_disease_detector.py と同じ環境でよい）:
     # 0. Interactive Segmenter のモデル（約6MB、Apache 2.0）
@@ -74,14 +80,14 @@ def pd_folds(holdout, folds, seed):
     for i in range(folds):
         for stem, ip, objs in items[i::folds]:
             y = int(any(c == 'pepper_spot' for c, _ in objs))  # 1 = 病気
-            out[stem] = (i, y, ip)
+            out[stem] = (i, y, ip, objs)
     return out
 
 
 def cmd_prepare(args):
     shutil.rmtree(args.seg_in, ignore_errors=True)
     n = collections.Counter()
-    for stem, (_, _, ip) in pd_folds(args.holdout, args.folds, args.seed).items():
+    for stem, (_, _, ip, _) in pd_folds(args.holdout, args.folds, args.seed).items():
         os.makedirs(f'{args.seg_in}/pd', exist_ok=True)
         shutil.copy(ip, f'{args.seg_in}/pd/{stem}.jpg'); n['pd'] += 1
     rnd = random.Random(args.seed)
@@ -199,34 +205,80 @@ def img_arr(path):
 
 
 def crops_for(src, man, args, variant):
-    """1枚の写真の切り抜き（256×256 の uint8 の配列のリスト）。見つからなければ写真全体。"""
+    """1枚の写真の切り抜き（256×256 の uint8 の配列のリスト）と、それぞれの枠（manifest の画像の座標）。
+    切り抜きが見つからなければ写真全体（枠は None）。"""
     kind, style = variant.split('_')
-    rows = [r for r in man.get(src, []) if r['kind'] == kind]
+    rows = [r for r in man.get(src, []) if r['kind'] == kind and r[f'{style}_file']]
     if kind == 'subject':
         rows = sorted(rows, key=lambda r: int(r['index']))[:args.max_subjects]
-    files = [r[f'{style}_file'] for r in rows if r[f'{style}_file']]
-    if not files:
-        return [img_arr(f'{args.seg_in}/{src}')]
-    return [img_arr(f'{args.seg_out}/{p}') for p in files]
+    if not rows:
+        return [img_arr(f'{args.seg_in}/{src}')], [None]
+    boxes = [(tuple(int(r[k]) for k in ('x0', 'y0', 'x1', 'y1')), int(r['img_w'])) for r in rows]
+    return [img_arr(f'{args.seg_out}/{r[style + "_file"]}') for r in rows], boxes
+
+
+def iou(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / u if u > 0 else 0.0
+
+
+def leaf_labels(boxes, y, objs, img_w, args, stats):
+    """切り抜いた葉ごとの学習ラベル（1=病気、0=健康、None=学習に使わない）。
+
+    --leaf_labels box: PlantDoc の正解の枠（葉ごとに病気/健康の印がある）と IoU で照らし合わせ、
+        一番重なる枠の印を使う。重なりが --iou 未満の葉は、健康な写真なら健康、病気の写真なら学習に使わない
+        （病気の写真に写った、印のない葉が病気かどうか分からないため）。
+    --leaf_labels photo: 写真のラベルをそのまま全部の葉に付ける（以前のやり方）。
+    """
+    out = []
+    for b in boxes:
+        if args.leaf_labels == 'photo' or b is None:
+            out.append(y); stats['写真のラベル'] += 1; continue
+        (x0, y0, x1, y1), mw = b
+        sc = mw / img_w  # manifest の画像は長い辺を縮めていることがある
+        best, lab = 0.0, None
+        for c, (gx0, gy0, gx1, gy1) in objs:
+            v = iou((x0, y0, x1, y1), (gx0 * sc, gy0 * sc, gx1 * sc, gy1 * sc))
+            if v > best:
+                best, lab = v, int(c == 'pepper_spot')
+        if best >= args.iou:
+            out.append(lab)
+            stats['枠と照合: 病気' if lab else '枠と照合: 健康'] += 1
+            if y == 1 and lab == 0:
+                stats['病気の写真の健康な葉（以前は病気として学習）'] += 1
+        elif y == 0:
+            out.append(0); stats['照合できず: 健康な写真なので健康'] += 1
+        else:
+            out.append(None); stats['照合できず: 病気の写真なので学習に使わない'] += 1
+    return out
 
 
 def collect(args, man, variant, folds_pd):
     """写真ごとの (グループ, 分割, ラベル(1=病気), 切り抜きのリスト, 写真全体) を作る。"""
     photos = []
-    for stem, (k, y, _) in folds_pd.items():
+    stats = collections.Counter()
+    for stem, (k, y, ip, objs) in folds_pd.items():
         src = f'pd/{stem}.jpg'
-        photos.append(dict(group='pd', name=stem, fold=k, y=y, crops=crops_for(src, man, args, variant),
+        crops, boxes = crops_for(src, man, args, variant)
+        img_w = Image.open(f'{args.seg_in}/{src}').width
+        photos.append(dict(group='pd', name=stem, fold=k, y=y, crops=crops,
+                           labels=leaf_labels(boxes, y, objs, img_w, args, stats),
                            whole=img_arr(f'{args.seg_in}/{src}')))
     for c, _ in PV_CLASSES:
         y = int('Bacterial_spot' in c)
         for f in sorted(glob.glob(f'{args.seg_in}/pv/{c}/*')):
             src = f'pv/{c}/{os.path.basename(f)}'
-            photos.append(dict(group='pv', name=src, fold=-1, y=y, crops=crops_for(src, man, args, variant), whole=None))
+            crops, _ = crops_for(src, man, args, variant)
+            photos.append(dict(group='pv', name=src, fold=-1, y=y, crops=crops, labels=[y] * len(crops), whole=None))
     farm = sorted(glob.glob(f'{args.seg_in}/farm_healthy/*'))
     for i, f in enumerate(farm):
         src = f'farm_healthy/{os.path.basename(f)}'
-        photos.append(dict(group='farm', name=src, fold=i % args.folds, y=0, crops=crops_for(src, man, args, variant),
+        crops, _ = crops_for(src, man, args, variant)
+        photos.append(dict(group='farm', name=src, fold=i % args.folds, y=0, crops=crops, labels=[0] * len(crops),
                            whole=img_arr(f)))
+    print(f'  PlantDoc の葉のラベル（{args.leaf_labels}）:', dict(stats), flush=True)
     return photos
 
 
@@ -241,8 +293,10 @@ def train_model(tf, args, photos, hold_fold):
             continue
         rep = args.pd_repeat if p['group'] in ('pd', 'farm') else 1
         for _ in range(rep):
-            for c in p['crops']:
-                xs.append(c); ys.append(0 if p['y'] == 1 else 1)  # 出力0 = Bacterial spot、1 = healthy
+            for c, lab in zip(p['crops'], p['labels']):
+                if lab is None:
+                    continue
+                xs.append(c); ys.append(0 if lab == 1 else 1)  # 出力0 = Bacterial spot、1 = healthy
     x = np.stack(xs); y = np.array(ys, np.int32)
     print(f'  学習データ {len(y)} 枚（病気 {(y == 0).sum()} / 健康 {(y == 1).sum()}）', flush=True)
     aug = make_augmenter(tf, args.augment, args.seed)
@@ -262,10 +316,13 @@ def train_model(tf, args, photos, hold_fold):
     return model
 
 
-def p_dis(model, arrs):
-    """病気（出力0）の確率。"""
+def p_dis(model, arrs, flip=False):
+    """病気（出力0）の確率。flip=True なら左右反転した画像の確率との平均（テスト時の拡張）。"""
     x = np.stack(arrs).astype(np.float32)
-    return model.predict(x, batch_size=32, verbose=0)[:, 0]
+    p = model.predict(x, batch_size=32, verbose=0)[:, 0]
+    if flip:
+        p = (p + model.predict(x[:, :, ::-1], batch_size=32, verbose=0)[:, 0]) / 2
+    return p
 
 
 # ---------------------------------------------------------------- 4. 評価
@@ -325,6 +382,7 @@ def cmd_train(args):
                 r['A'] = float(p_dis(base, [p['whole']])[0])
             s = p_dis(base, p['crops'])
             r[f'S0_{v}'] = float(s.mean()); r[f'S0max_{v}'] = float(s.max())
+            r[f'S0f_{v}'] = float(p_dis(base, p['crops'], flip=True).mean())
             r[f'n_{v}'] = len(p['crops'])
         for k in range(args.folds):
             print(f'-- 分割 {k} を評価に使う（{(time.time() - t0) / 60:.0f} 分経過）', flush=True)
@@ -335,6 +393,7 @@ def cmd_train(args):
                 s = p_dis(m, p['crops'])
                 r = rows[(p['group'], p['name'])]
                 r[f'S1_{v}'] = float(s.mean()); r[f'S1max_{v}'] = float(s.max())
+                r[f'S1f_{v}'] = float(p_dis(m, p['crops'], flip=True).mean())
                 d = dis.get(p['name'])
                 if d is not None and p['group'] == 'pd':
                     r[f'E_{v}'] = (r[f'S1_{v}'] + d['C2']) / 2
@@ -356,17 +415,19 @@ def cmd_train(args):
     names = {'A': 'A 画像全体 → 元の分類モデル（今のアプリ）', 'C2': 'C2 病気/健康の検出モデル（参考）'}
     keys = ['A', 'C2']
     for v in variants:
-        names.update({f'S0_{v}': f'S0 {v} → 元の分類モデル（平均）', f'S0max_{v}': f'S0 {v} → 元の分類モデル（最大）',
+        names.update({f'S0f_{v}': f'S0 {v} → 元の分類モデル（平均、左右反転も判定して平均）',
+                      f'S1f_{v}': f'S1 {v} → 学習し直した分類モデル（平均、左右反転も判定して平均）',
+                      f'S0_{v}': f'S0 {v} → 元の分類モデル（平均）', f'S0max_{v}': f'S0 {v} → 元の分類モデル（最大）',
                       f'S1_{v}': f'S1 {v} → 学習し直した分類モデル（平均）', f'S1max_{v}': f'S1 {v} → 学習し直した分類モデル（最大）',
                       f'E_{v}': f'E {v}: S1（平均）と C2 の平均'})
-        keys += [f'S0_{v}', f'S0max_{v}', f'S1_{v}', f'S1max_{v}', f'E_{v}']
+        keys += [f'S0_{v}', f'S0f_{v}', f'S0max_{v}', f'S1_{v}', f'S1f_{v}', f'S1max_{v}', f'E_{v}']
     rs = list(rows.values())
     lines = table(rs, keys, names, 'pd')
     farm = table(rs, keys, names, 'farm')
     if farm:
         lines += [''] + farm
     lines += ['', f'学習時間: {(time.time() - t0) / 60:.0f} 分。設定: ' + json.dumps(
-        {k: getattr(args, k) for k in ('variants', 'epochs_head', 'epochs_finetune', 'finetune_layers', 'lr_head',
+        {k: getattr(args, k) for k in ('variants', 'leaf_labels', 'iou', 'epochs_head', 'epochs_finetune', 'finetune_layers', 'lr_head',
                                        'lr_finetune', 'augment', 'pd_repeat', 'max_subjects', 'batch_size', 'seed')}, ensure_ascii=False)]
     text = '\n'.join(lines)
     print('\n' + text)
@@ -400,6 +461,9 @@ def main():
     t.add_argument('--out', default='seg_cls_out')
     t.add_argument('--variants', default='subject_mask,subject_box', help=f'切り抜き方（カンマ区切り）: {",".join(VARIANTS)}')
     t.add_argument('--dis_rows', default=None, help='train_pepper_disease_detector.py の eval_rows.json（C2 と組み合わせる）')
+    t.add_argument('--leaf_labels', choices=['box', 'photo'], default='box',
+                   help='PlantDoc の葉の学習ラベル。box: 正解の枠と照らし合わせて葉ごとに付ける、photo: 写真のラベルを全部の葉に付ける')
+    t.add_argument('--iou', type=float, default=0.3, help='--leaf_labels box で正解の枠と照合したとみなす IoU')
     t.add_argument('--max_subjects', type=int, default=5, help='1枚の写真から使う被写体の数（面積の大きい順）')
     t.add_argument('--pd_repeat', type=int, default=3, help='PlantDoc と農園の写真を学習に何回入れるか')
     t.add_argument('--epochs_head', type=int, default=5)
