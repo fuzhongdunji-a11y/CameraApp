@@ -35,6 +35,7 @@ import com.example.cameraapp.data.CellResult;
 import com.example.cameraapp.data.ResultRepository;
 import com.example.cameraapp.inference.BestFrameSelector;
 import com.example.cameraapp.inference.CellAggregator;
+import com.example.cameraapp.inference.FrameSimilarity;
 import com.example.cameraapp.inference.PepperLeafJudge;
 import com.example.cameraapp.inference.InferencePipeline;
 import com.example.cameraapp.PlantClassifier;
@@ -86,6 +87,11 @@ public class MainActivity extends AppCompatActivity {
     private int totalCells = 15;
 
     private volatile boolean isProcessingFrame = false;
+
+    // 前に判定した写真とほぼ同じ写真は判定を省き、前の結果を使う（cameraExecutor 上でのみ使う）
+    private final FrameSimilarity frameSimilarity = new FrameSimilarity();
+    private InferencePipeline.Result lastJudgedResult;
+    private int lastJudgedCell = -1;
 
     // 最初のフレームを保存済みの区画番号（区画が変わると再び最初のフレームを保存する）
     private volatile int firstFrameSavedCell = -1;
@@ -158,6 +164,13 @@ public class MainActivity extends AppCompatActivity {
         boolean diseased = CellAggregator.isDiseased(score);
         float confidence = (diseased ? score : 1f - score) * 100f;
         return new ClassificationResult(diseased ? "diseased" : "healthy", confidence, fr.diseaseProb);
+    }
+
+    /** 画面に出す、前に判定した写真との差（比べる相手がなければ空文字）。 */
+    private String similarityInfo(float diff) {
+        if (diff < 0) return "";
+        return String.format(Locale.getDefault(), "\n前の写真との差: %.1f（%.0f 未満で判定省略）",
+                diff, FrameSimilarity.DIFF_THRESHOLD);
     }
 
     /** 画面に出す、ピーマンの新しい判定の詳細（使っていなければ空文字）。 */
@@ -338,8 +351,25 @@ public class MainActivity extends AppCompatActivity {
                     // 病気のフレームは2秒ごとにその間で最もブレの少ない1枚を保存する
                     boolean autoDisease = !manual && !isFirstFrame;
 
+                    // 前に判定した写真とほぼ同じなら判定を省き、前の結果を使う（区画の最初の写真と手動保存は必ず判定する）
+                    boolean similar = !manual
+                            && frameSimilarity.shouldSkip(FrameSimilarity.thumbnail(bitmap), cellIndex, now);
+                    boolean skipped = similar && autoDisease
+                            && lastJudgedResult != null && lastJudgedCell == cellIndex;
+                    float similarityDiff = frameSimilarity.lastDiff();
+
                     // 緑不足のフレームは判別・保存されない
-                    InferencePipeline.Result result = pipeline.process(bitmap, cellIndex, !autoDisease);
+                    InferencePipeline.Result result;
+                    if (skipped) {
+                        InferencePipeline.Result prev = lastJudgedResult;
+                        result = new InferencePipeline.Result(prev.getLabel(), prev.getConfidence(), null, prev.getGreenRatio());
+                    } else {
+                        result = pipeline.process(bitmap, cellIndex, !autoDisease);
+                        if (!manual && result != null) {
+                            lastJudgedResult = result;
+                            lastJudgedCell = cellIndex;
+                        }
+                    }
                     if (isFirstFrame && result != null && result.getSavedImagePath() != null) {
                         firstFrameSavedCell = cellIndex;
                     }
@@ -387,6 +417,8 @@ public class MainActivity extends AppCompatActivity {
                                 status = "【病気検出・保存待ち】";
                             } else if (result.getGreenRatio() < threshold) {
                                 status = "【緑不足】";
+                            } else if (skipped) {
+                                status = "【前と同じ写真・判定省略】";
                             } else {
                                 status = "【待機中】";
                             }
@@ -395,6 +427,7 @@ public class MainActivity extends AppCompatActivity {
                             String info = String.format(Locale.getDefault(),
                                     "%s\n判定: %s (%.3f%%)\n緑比率: %.3f (しきい値: %.2f)",
                                     status, result.getLabel(), result.getConfidence(), result.getGreenRatio(), threshold)
+                                    + similarityInfo(similarityDiff)
                                     + pepperInfo();
                             resultTextView.setText(info);
                         }
