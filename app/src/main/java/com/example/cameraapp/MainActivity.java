@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -57,12 +58,17 @@ import java.util.concurrent.Executors;
 
 import com.example.cameraapp.model.AbnormalRecord;
 import com.example.cameraapp.usb.UsbCameraReceiver;
+import com.example.cameraapp.voice.NextVoiceListener;
 import com.example.cameraapp.model.AbnormalRepository;
 import com.example.cameraapp.yolo.YoloDetector;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int CAMERA_PERMISSION_CODE = 100;
+    private static final int AUDIO_PERMISSION_CODE = 101;
+
+    // 音声「次へ」で次の区画へ（装着カメラにつないでいれば区画も送る）
+    private NextVoiceListener voiceListener;
     private PreviewView previewView;
     private TextView resultTextView;
     private ExecutorService cameraExecutor;
@@ -76,6 +82,7 @@ public class MainActivity extends AppCompatActivity {
     private String selectedPlant = "ピーマン";
     private int currentCellIndex = 1;
     private int gridCols = 5;
+    private int gridRows = 3;
     private int totalCells = 15;
 
     private volatile boolean isProcessingFrame = false;
@@ -138,6 +145,7 @@ public class MainActivity extends AppCompatActivity {
         loadFieldSettings();
         setupButtons();
         setupUsbInput();
+        setupVoice();
         checkPermissionsAndStart();
     }
 
@@ -161,7 +169,8 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onConnected() {
-                // つないだときは、アプリで選んでいる区画をカメラに合わせる
+                // つないだときは、カメラの区画数（設定画面の行×列）と今の区画をアプリに合わせる
+                usbReceiver.sendCommand(String.format(Locale.US, "S %d %d", gridRows, gridCols));
                 sendAreaToUsbCamera();
             }
 
@@ -534,12 +543,72 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         saveData(); // 画面を離れる時に常に保存
+        // 画面を離れたらマイクを止める（裏で聞き続けない）
+        if (voiceListener != null && voiceListener.isActive()) stopVoice();
+    }
+
+    // ===== 音声「次へ」 =====
+
+    private void setupVoice() {
+        voiceListener = new NextVoiceListener(this, new NextVoiceListener.Callback() {
+            @Override
+            public void onNext(String heard) {
+                Log.i("Voice", "次へ: " + heard);
+                // ボタンと同じ。装着カメラにつないでいれば "A 行 列" も送られる
+                goToNextCell();
+            }
+
+            @Override
+            public void onStatus(String message) {
+                Toast.makeText(MainActivity.this, "音声: " + message, Toast.LENGTH_SHORT).show();
+            }
+        });
+        findViewById(R.id.btnVoice).setOnClickListener(v -> {
+            if (voiceListener.isActive()) stopVoice();
+            else startVoiceWithPermission();
+        });
+    }
+
+    private void startVoiceWithPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoice();
+        } else {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION_CODE);
+        }
+    }
+
+    private void startVoice() {
+        voiceListener.start();
+        if (voiceListener.isActive()) {
+            ((Button) findViewById(R.id.btnVoice)).setText("音声停止");
+            // 画面が消えると聞き取りが止まるので、待ち受け中は画面をつけたままにする
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void stopVoice() {
+        voiceListener.stop();
+        ((Button) findViewById(R.id.btnVoice)).setText("音声開始");
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == AUDIO_PERMISSION_CODE) {
+            if (granted) startVoice();
+            else Toast.makeText(this, "マイクの許可がないため音声入力を使えません", Toast.LENGTH_SHORT).show();
+        } else if (requestCode == CAMERA_PERMISSION_CODE && granted) {
+            startCamera();
+        }
     }
 
     private void loadFieldSettings() {
         SharedPreferences prefs = getSharedPreferences("field_setting", MODE_PRIVATE);
-        gridCols = prefs.getInt("cols", 5);
-        totalCells = prefs.getInt("rows", 3) * gridCols;
+        gridCols = Math.max(1, prefs.getInt("cols", 5));
+        gridRows = Math.max(1, prefs.getInt("rows", 3));
+        totalCells = gridRows * gridCols;
     }
 
     private void checkPermissionsAndStart() {
@@ -627,6 +696,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         if (usbReceiver != null) usbReceiver.stop();
+        if (voiceListener != null) voiceListener.stop();
         cameraExecutor.shutdown();
         if (plantClassifier != null) plantClassifier.close();
     }
