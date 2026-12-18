@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
  *   種類 2: 文字  中身 = UTF-8 のログ文字列
  *   種類 3: 区画  中身 = 行(1B) 列(1B)
  *   種類 4: 状態  中身 = 撮影中なら1・停止中なら0(1B) 緑の割合×1000(2B LE)
+ *   種類 5: 確認用の映像  中身 = JPEG本体（"V 1" のときだけ送られる。判別には使わないので読み飛ばす）
  * </pre>
  * 送信側は送れなかったパケットを途中で捨てることがあるので、壊れたパケットは捨てて
  * 次の 0xA5 0x5A から読み直す（前のパケットの中に次の先頭があれば、そこから読み直す）。
@@ -38,6 +39,7 @@ public final class TetherPacketParser {
     static final int TYPE_LOG = 2;
     static final int TYPE_AREA = 3;
     static final int TYPE_STATUS = 4;
+    static final int TYPE_PREVIEW = 5;
     /** 1 パケットの上限（これを超える長さは壊れたデータとして捨てる） */
     static final int MAX_PACKET_BYTES = 4 * 1024 * 1024;
 
@@ -78,7 +80,7 @@ public final class TetherPacketParser {
                 }
                 case ST_TYPE:
                     type = data[i++] & 0xFF;
-                    if (type >= TYPE_IMAGE && type <= TYPE_STATUS) {
+                    if (type >= TYPE_IMAGE && type <= TYPE_PREVIEW) {
                         lengthPos = 0;
                         length = 0;
                         state = ST_LENGTH;
@@ -120,6 +122,7 @@ public final class TetherPacketParser {
             case TYPE_IMAGE: return length >= 6 + 4;   // 連番・行・列 + JPEG の先頭と末尾
             case TYPE_AREA: return length == 2;
             case TYPE_STATUS: return length == 3;
+            case TYPE_PREVIEW: return length >= 4;
             default: return true;
         }
     }
@@ -162,6 +165,9 @@ public final class TetherPacketParser {
                 listener.onDeviceStatus(b[0] != 0, permille / 1000f);
                 return true;
             }
+            case TYPE_PREVIEW:
+                // 確認用の映像（ピント合わせなど）は判別に使わない。壊れていたら次の先頭を探し直す
+                return isJpeg(b, 0);
             default:
                 return false;
         }

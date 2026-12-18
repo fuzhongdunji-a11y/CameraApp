@@ -64,6 +64,7 @@ public class TetherPacketParserTest {
         s.write(image(7, 1, 2, a));
         s.write(packet(3, new byte[]{0, 3}));
         s.write(packet(4, new byte[]{0, (byte) 0x6E, 0x00}));   // 停止中、緑 0.110
+        s.write(packet(5, jpeg(8000, 4)));                       // 確認用の映像（読み飛ばす）
         s.write(image(8, 0, 3, b));
         byte[] stream = s.toByteArray();
 
