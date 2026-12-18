@@ -77,6 +77,7 @@ public class MainActivity extends AppCompatActivity {
     private String selectedPlant = "ピーマン";
     private int currentCellIndex = 1;
     private int gridCols = 5;
+    private int gridRows = 3;
     private int totalCells = 15;
 
     private volatile boolean isProcessingFrame = false;
@@ -148,8 +149,11 @@ public class MainActivity extends AppCompatActivity {
             public void onStateChanged(PiTetherLink.State state, String message) {
                 piStatusText = state == PiTetherLink.State.CONNECTED ? "Pi: 接続中" : "Pi: 未接続";
                 updateTetherStatus();
-                // つないだら、Pi の区画をアプリの今の区画に合わせる
-                if (state == PiTetherLink.State.CONNECTED) sendAreaToPi();
+                // つないだら、Pi の区画数と今の区画をアプリに合わせる
+                if (state == PiTetherLink.State.CONNECTED) {
+                    piLink.sendCommand(String.format(Locale.US, "S %d %d", gridRows, gridCols));
+                    sendAreaToPi();
+                }
                 if (message != null) Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
             }
 
@@ -158,6 +162,16 @@ public class MainActivity extends AppCompatActivity {
                 // Pi 側の区画（0 始まり）。画面表示は 1 始まり
                 piStatusText = String.format(Locale.getDefault(), "Pi: 接続中 区画 %d行%d列", row + 1, col + 1);
                 updateTetherStatus();
+                // Pi のボタンで区画が変わったときは、アプリの区画もそれに合わせる
+                // （アプリが送った "A" の返事なら同じ区画なので何もしない）
+                if (row < gridRows && col < gridCols) {
+                    int cell = row * gridCols + col + 1;
+                    if (cell != currentCellIndex) {
+                        stopAbnormalRecording();
+                        currentCellIndex = cell;
+                        Toast.makeText(MainActivity.this, "区画: " + currentCellIndex + "（Pi のボタン）", Toast.LENGTH_SHORT).show();
+                    }
+                }
             }
 
             @Override
@@ -546,8 +560,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void loadFieldSettings() {
         SharedPreferences prefs = getSharedPreferences("field_setting", MODE_PRIVATE);
-        gridCols = prefs.getInt("cols", 5);
-        totalCells = prefs.getInt("rows", 3) * gridCols;
+        gridCols = Math.max(1, prefs.getInt("cols", 5));
+        gridRows = Math.max(1, prefs.getInt("rows", 3));
+        totalCells = gridRows * gridCols;
     }
 
     private void checkPermissionsAndStart() {
