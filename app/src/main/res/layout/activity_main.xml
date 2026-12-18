@@ -11,11 +11,36 @@
         android:padding="16dp">
 
 
-        <androidx.camera.view.PreviewView
-            android:id="@+id/previewView"
+        <TextView
+            android:id="@+id/usbStatusText"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="#000000" />
+            android:layout_height="wrap_content"
+            android:text="USB入力: OFF"
+            android:textSize="14sp"
+            android:padding="4dp"
+            android:visibility="gone"/>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <androidx.camera.view.PreviewView
+                android:id="@+id/previewView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#000000" />
+
+            <!-- USB（ESP32）から受け取った画像を表示する。USB入力中はカメラのプレビューの代わりに表示 -->
+            <ImageView
+                android:id="@+id/usbPreviewView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
+                android:minHeight="240dp"
+                android:background="#000000"
+                android:scaleType="fitCenter"
+                android:visibility="gone"/>
+        </FrameLayout>
 
         <TextView
             android:id="@+id/resultTextView"
@@ -67,6 +92,7 @@
             <Button android:id="@+id/btnReport" android:text="報告/戻る" android:backgroundTint="#4CAF50" android:layout_columnWeight="1"/>
             <Button android:id="@+id/btnFinish" android:text="判定履歴" android:layout_columnWeight="1"/>
             <Button android:id="@+id/btnVoice" android:text="音声開始" android:layout_columnWeight="1"/>
+            <Button android:id="@+id/btnUsb" android:text="USB入力" android:layout_columnWeight="1"/>
         </GridLayout>
 
         <com.example.cameraapp.yolo.BoundingBoxView

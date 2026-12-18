@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
+    <!-- USB ケーブルでつないだ ESP32 から画像を受け取る（USB ホスト機能がない端末でもインストールできるよう required=false） -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
 
 
     <application android:allowBackup="true" android:label="@string/app_name" android:supportsRtl="true" android:theme="@style/Theme.AppCompat.Light.NoActionBar">
