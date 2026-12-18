@@ -21,21 +21,33 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
 /**
- * USB ケーブルでつないだ ESP32-S3 から JPEG 画像を受け取る。
+ * USB ケーブルでつないだ装着カメラ（Raspberry Pi 版 tether_camera.py。ESP32 版 Sketch_08 も同じ形式）
+ * から画像などを受け取り、コマンドを送る。
  *
- * ESP32-S3 のネイティブ USB（USB CDC。Arduino の「USB CDC On Boot: Enabled」）は
- * スマホからは USB シリアル（CDC-ACM）に見えるので、Android の USB ホスト API で
- * そのデータ用インターフェースのバルク IN エンドポイントを読み続ける。
- * 読んだバイト列は {@link JpegFrameParser} で 1 枚ずつの JPEG に分け、Bitmap にして渡す。
+ * Pi は USB ガジェット（g_serial）、ESP32-S3 はネイティブ USB で、どちらもスマホからは
+ * USB シリアル（CDC-ACM）に見える。Android の USB ホスト API でデータ用インターフェースの
+ * バルク IN を読み続け、{@link TetherPacketParser} でパケットに分ける。コマンドはバルク OUT に
+ * 1 行のテキスト（改行で終わり）で送る。
  *
- * 外部ライブラリは使っていない。CH340 / CP210x などの USB-シリアル変換チップ経由の
- * ポートには対応しないので、ESP32-S3 のネイティブ USB 側のポートにつなぐこと。
+ * 外部ライブラリは使っていない。CH340 / CP210x などの USB-シリアル変換チップには対応しない。
  */
 public class UsbCameraReceiver {
 
     public interface Callback {
-        /** 画像を 1 枚受け取ったとき（受信スレッドから呼ばれる） */
-        void onFrame(Bitmap bitmap);
+        /** 画像を 1 枚受け取ったとき（受信スレッドから呼ばれる）。row, col はカメラ側の区画（0 始まり） */
+        void onFrame(Bitmap bitmap, int row, int col);
+
+        /** カメラ側で区画が切り替わったとき（受信スレッド） */
+        default void onArea(int row, int col) {}
+
+        /** カメラ側の撮影状態（緑不足で停止中なら capturing=false）（受信スレッド） */
+        default void onDeviceStatus(boolean capturing, float greenRatio) {}
+
+        /** カメラ側のログ（受信スレッド） */
+        default void onDeviceLog(String text) {}
+
+        /** USB 機器を開いて受信を始めたとき（UI スレッド） */
+        default void onConnected() {}
 
         /** 接続状態が変わったとき（受信スレッドや UI スレッドから呼ばれる） */
         void onStatus(String message, boolean connected);
@@ -43,6 +55,8 @@ public class UsbCameraReceiver {
 
     private static final String TAG = "UsbCamera";
     private static final String ACTION_USB_PERMISSION = "com.example.cameraapp.USB_PERMISSION";
+    /** Linux の USB ガジェット（Raspberry Pi の g_serial）のベンダー ID */
+    private static final int VENDOR_LINUX_GADGET = 0x0525;
     /** Espressif の USB ベンダー ID（ESP32-S3 のネイティブ USB） */
     private static final int VENDOR_ESPRESSIF = 0x303A;
 
@@ -64,6 +78,8 @@ public class UsbCameraReceiver {
     private UsbDeviceConnection connection;
     private UsbInterface dataInterface;
     private UsbInterface commInterface;
+    private volatile UsbEndpoint outEndpoint;
+    private final java.util.concurrent.ExecutorService sendExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
     private Thread readThread;
     private volatile boolean reading = false;
 
@@ -99,6 +115,18 @@ public class UsbCameraReceiver {
 
     public boolean isStarted() { return started; }
 
+    /** 接続中なら、カメラにコマンドを 1 行送る（例: "A 0 2"、"P"、"SHUTDOWN"）。改行は自動で付ける */
+    public void sendCommand(String line) {
+        sendExecutor.execute(() -> {
+            UsbDeviceConnection conn = connection;
+            UsbEndpoint out = outEndpoint;
+            if (conn == null || out == null || !reading) return;
+            byte[] data = (line + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            int n = conn.bulkTransfer(out, data, data.length, 500);
+            Log.i(TAG, "command \"" + line + "\" -> " + n);
+        });
+    }
+
     /** ESP32 らしい機器（CDC のデータ用インターフェースを持つ機器）がつながっているか */
     public boolean hasCandidateDevice() {
         return findDevice() != null;
@@ -110,7 +138,7 @@ public class UsbCameraReceiver {
         UsbDevice fallback = null;
         for (UsbDevice d : usbManager.getDeviceList().values()) {
             if (findDataInterface(d) == null) continue;
-            if (d.getVendorId() == VENDOR_ESPRESSIF) return d;
+            if (d.getVendorId() == VENDOR_LINUX_GADGET || d.getVendorId() == VENDOR_ESPRESSIF) return d;
             if (fallback == null) fallback = d;
         }
         return fallback;
@@ -136,10 +164,15 @@ public class UsbCameraReceiver {
 
     @Nullable
     private static UsbEndpoint findBulkIn(UsbInterface intf) {
+        return findBulk(intf, UsbConstants.USB_DIR_IN);
+    }
+
+    @Nullable
+    private static UsbEndpoint findBulk(UsbInterface intf, int direction) {
         for (int i = 0; i < intf.getEndpointCount(); i++) {
             UsbEndpoint ep = intf.getEndpoint(i);
             if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK
-                    && ep.getDirection() == UsbConstants.USB_DIR_IN) return ep;
+                    && ep.getDirection() == direction) return ep;
         }
         return null;
     }
@@ -148,7 +181,7 @@ public class UsbCameraReceiver {
         if (!started || reading) return;
         UsbDevice d = findDevice();
         if (d == null) {
-            callback.onStatus("USB機器が見つかりません（ESP32をつないでください）", false);
+            callback.onStatus("USB機器が見つかりません（装着カメラをつないでください）", false);
             return;
         }
         if (usbManager.hasPermission(d)) {
@@ -200,29 +233,50 @@ public class UsbCameraReceiver {
         connection = conn;
         dataInterface = data;
         commInterface = comm;
+        outEndpoint = findBulk(data, UsbConstants.USB_DIR_OUT);
         reading = true;
         readThread = new Thread(() -> readLoop(conn, in), "UsbCameraRead");
         readThread.start();
         callback.onStatus("USB接続: 受信待ち", true);
+        callback.onConnected();
         Log.i(TAG, String.format("opened VID=%04X PID=%04X", d.getVendorId(), d.getProductId()));
     }
 
     private void readLoop(UsbDeviceConnection conn, UsbEndpoint in) {
         final long[] lastReport = {SystemClock.elapsedRealtime()};
         final int[] framesSinceReport = {0};
-        JpegFrameParser parser = new JpegFrameParser(jpeg -> {
-            Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-            if (bmp == null) return;
-            framesSinceReport[0]++;
-            long now = SystemClock.elapsedRealtime();
-            if (now - lastReport[0] >= 1000) {
-                float fps = framesSinceReport[0] * 1000f / (now - lastReport[0]);
-                callback.onStatus(String.format(java.util.Locale.getDefault(),
-                        "USB受信中 %.1f枚/秒 %dx%d", fps, bmp.getWidth(), bmp.getHeight()), true);
-                lastReport[0] = now;
-                framesSinceReport[0] = 0;
+        TetherPacketParser parser = new TetherPacketParser(new TetherPacketParser.Listener() {
+            @Override
+            public void onImage(long seq, int row, int col, byte[] jpeg) {
+                Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+                if (bmp == null) return;
+                framesSinceReport[0]++;
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastReport[0] >= 1000) {
+                    float fps = framesSinceReport[0] * 1000f / (now - lastReport[0]);
+                    callback.onStatus(String.format(java.util.Locale.getDefault(),
+                            "USB受信中 %.1f枚/秒 %dx%d", fps, bmp.getWidth(), bmp.getHeight()), true);
+                    lastReport[0] = now;
+                    framesSinceReport[0] = 0;
+                }
+                callback.onFrame(bmp, row, col);
             }
-            callback.onFrame(bmp);
+
+            @Override
+            public void onLog(String text) {
+                Log.i(TAG, "device: " + text);
+                callback.onDeviceLog(text);
+            }
+
+            @Override
+            public void onArea(int row, int col) {
+                callback.onArea(row, col);
+            }
+
+            @Override
+            public void onDeviceStatus(boolean capturing, float greenRatio) {
+                callback.onDeviceStatus(capturing, greenRatio);
+            }
         });
         // Android 8.1 以前は 1 回の転送が 16KB までなので 16KB ずつ読む
         byte[] buf = new byte[16 * 1024];
@@ -231,7 +285,7 @@ public class UsbCameraReceiver {
             if (n > 0) parser.feed(buf, 0, n);
             // n < 0 はタイムアウトか切断。切断は ACTION_USB_DEVICE_DETACHED で止める
         }
-        Log.i(TAG, "read loop end: ok=" + parser.getFramesOk() + " dropped=" + parser.getFramesDropped());
+        Log.i(TAG, "read loop end: ok=" + parser.getPacketsOk() + " dropped=" + parser.getPacketsDropped());
     }
 
     private void closeConnection() {
@@ -254,6 +308,7 @@ public class UsbCameraReceiver {
         }
         dataInterface = null;
         commInterface = null;
+        outEndpoint = null;
         device = null;
     }
 

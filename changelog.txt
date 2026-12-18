@@ -552,42 +552,50 @@
 - 圃場（ハウス内）で撮った画像での精度は未評価。
 
 ========================================
-2026-12-18  USB（ESP32-S3）からの画像受信を追加
+2026-12-18  USB でつないだ装着カメラ（Raspberry Pi）からの画像受信を追加
 ========================================
 
 ■ usb/UsbCameraReceiver.java（新規）
-- USB ケーブルでつないだ ESP32-S3 のネイティブ USB（USB CDC）から画像を受け取る。
+- USB ケーブルでつないだ装着カメラ（Raspberry Pi Zero 2 W の tether_camera.py）から画像を受け取る。
+    Pi は USB ガジェット（g_serial）で、スマホからは USB シリアル（CDC ACM）に見える。
+    ESP32 版（Sketch_08、ネイティブ USB）も同じ形式なので受信できる。
 - Android の USB ホスト API だけで実装（外部ライブラリなし）。CDC のデータ用インターフェースを
-    バルク転送で読み続ける。Espressif（VID 0x303A）の機器を優先して選ぶ。
+    バルク転送で読み続ける。Linux ガジェット（VID 0x0525）と Espressif（VID 0x303A）の機器を優先して選ぶ。
 - USB の使用許可の確認、抜き差しの検知（抜いたら停止、つなぎ直すと再開）を行う。
-- 受信の状態（受信中の枚数/秒・画像サイズなど）を画面に表示する。
-- CH340 / CP210x などの USB-シリアル変換チップ側のポートには未対応。
+- sendCommand() でカメラにコマンド（"A r c" など、1 行のテキスト）を送れる。
+- CH340 / CP210x などの USB-シリアル変換チップには未対応。
 
-■ usb/JpegFrameParser.java（新規）
-- 受信したバイト列から JPEG を 1 枚ずつ取り出す。
-    形式: 'E''S''P''J' + 長さ（4バイト、リトルエンディアン）+ JPEG 本体。
-- 起動ログなどの文字は読み飛ばす。途中で欠けた画像は捨て、次の画像から読み直す。
+■ usb/TetherPacketParser.java（新規）
+- tether_camera.py の通信形式（0xA5 0x5A | 種類 | 長さ(4B LE) | 中身）をパケットに分ける。
+    種類 1: 画像（連番・行・列・JPEG）、2: ログ、3: 区画、4: 撮影状態（撮影中/緑不足で停止、緑の割合）。
+- 途中で欠けたパケットは捨て、次の 0xA5 0x5A から読み直す（欠けたパケットの中にある次のパケットも拾う）。
 
 ■ MainActivity.java / activity_main.xml
 - 「USB入力」ボタンを追加。押すと USB の画像に切り替え、「カメラに戻す」でスマホのカメラに戻す。
-- 撮影画面を開いたときに ESP32 がつながっていれば、自動で USB 入力にする。
+- 撮影画面を開いたときに装着カメラがつながっていれば、自動で USB 入力にする。
 - USB 入力中はスマホのカメラの映像を使わず、USB の画像を表示し、カメラと同じ判別・保存の処理に回す
     （processIncomingBitmap をそのまま使用）。「検出実行」「報告/戻る」も USB の最新画像を使う。
+- 画面上部に受信状態（枚/秒・画像サイズ）と、カメラ側の状態（撮影中 / 停止中・緑不足、緑の割合）を表示。
+- 区画の同期:
+    - つないだときと「次の区画へ」を押したときに、アプリの区画をカメラに "A 行 列" で送る。
+    - カメラのボタンで区画が変わったら、アプリの区画も切り替える（異常記録は停止）。
+    - 区画番号と行・列の対応は、マップと同じ（行 = (区画-1) / 列数、列 = (区画-1) % 列数、0 始まり）。
 
 ■ AndroidManifest.xml
 - uses-feature android.hardware.usb.host（required=false）を追加。
 
-■ firmware/esp32s3_usb_camera/esp32s3_usb_camera.ino（新規）・firmware/README.md（新規）
-- ESP32-S3 のカメラで撮った JPEG を上記の形式で USB に送り続ける Arduino スケッチ。
-    XIAO ESP32S3 Sense と Freenove ESP32-S3 WROOM CAM（ESP32-S3-EYE と同じピン）のピン設定を用意。
-- 試し方と、うまくいかないときの確認点を README に記載。
+■ app/src/test/.../usb/TetherPacketParserTest.java（新規）
+- 全種類のパケット、分割受信、途中で欠けたパケット、壊れた長さの扱いを確認する単体テスト。
 
-■ app/src/test/.../usb/JpegFrameParserTest.java（新規）
-- 分割受信・ノイズ・途中で欠けた画像・壊れた長さの扱いを確認する単体テスト。
+■ 確認したこと
+- TetherPacketParserTest（3件）を PC の Java で実行して成功。
+- tether_camera.py を偽カメラ（--fake-camera --no-gpio --no-save）で動かし、疑似シリアルに出た実際のデータ
+    約 3.7MB を TetherPacketParser に通して、画像 19 枚・ログ・区画・状態を取りこぼしなく読めることを確認。
+    "A 1 2" のコマンドが Pi 側に届くことも確認（Pi 側の区画の上限 MAX_ROW, MAX_COL = 1, 1 のため範囲外になった）。
+- UsbCameraReceiver は Android API に対してコンパイルが通ることを確認。
 
 ■ 未確認事項
 - Android Studio でのビルド（assembleDebug）と実機での動作は未確認（作業環境に Android SDK がないため）。
-    JpegFrameParser の単体テストは PC の Java で実行して成功。UsbCameraReceiver は Android API に対して
-    コンパイルが通ることのみ確認。MainActivity の変更はコンパイル未確認。
-- ESP32 のスケッチはコンパイル・書き込み未確認（ピン設定は arduino-esp32 の CameraWebServer 例と照合済み）。
-- 実際に使っている ESP32-S3 ボードの種類と、受信速度（枚/秒）は未確認。
+    MainActivity の変更はコンパイル未確認。
+- tether_camera.py の区画の上限（2×2）と、アプリのフィールド設定（既定 3行×5列）が合っていない。
+    範囲外の区画はカメラ側で無視される（ログに "area out of range"）。
