@@ -550,3 +550,44 @@
 ■ 未確認事項
 - 判定ごとの確信度（%）と、ピーマン以外の作物での実機確認は未確認。
 - 圃場（ハウス内）で撮った画像での精度は未評価。
+
+========================================
+2026-12-18  USB（ESP32-S3）からの画像受信を追加
+========================================
+
+■ usb/UsbCameraReceiver.java（新規）
+- USB ケーブルでつないだ ESP32-S3 のネイティブ USB（USB CDC）から画像を受け取る。
+- Android の USB ホスト API だけで実装（外部ライブラリなし）。CDC のデータ用インターフェースを
+    バルク転送で読み続ける。Espressif（VID 0x303A）の機器を優先して選ぶ。
+- USB の使用許可の確認、抜き差しの検知（抜いたら停止、つなぎ直すと再開）を行う。
+- 受信の状態（受信中の枚数/秒・画像サイズなど）を画面に表示する。
+- CH340 / CP210x などの USB-シリアル変換チップ側のポートには未対応。
+
+■ usb/JpegFrameParser.java（新規）
+- 受信したバイト列から JPEG を 1 枚ずつ取り出す。
+    形式: 'E''S''P''J' + 長さ（4バイト、リトルエンディアン）+ JPEG 本体。
+- 起動ログなどの文字は読み飛ばす。途中で欠けた画像は捨て、次の画像から読み直す。
+
+■ MainActivity.java / activity_main.xml
+- 「USB入力」ボタンを追加。押すと USB の画像に切り替え、「カメラに戻す」でスマホのカメラに戻す。
+- 撮影画面を開いたときに ESP32 がつながっていれば、自動で USB 入力にする。
+- USB 入力中はスマホのカメラの映像を使わず、USB の画像を表示し、カメラと同じ判別・保存の処理に回す
+    （processIncomingBitmap をそのまま使用）。「検出実行」「報告/戻る」も USB の最新画像を使う。
+
+■ AndroidManifest.xml
+- uses-feature android.hardware.usb.host（required=false）を追加。
+
+■ firmware/esp32s3_usb_camera/esp32s3_usb_camera.ino（新規）・firmware/README.md（新規）
+- ESP32-S3 のカメラで撮った JPEG を上記の形式で USB に送り続ける Arduino スケッチ。
+    XIAO ESP32S3 Sense と Freenove ESP32-S3 WROOM CAM（ESP32-S3-EYE と同じピン）のピン設定を用意。
+- 試し方と、うまくいかないときの確認点を README に記載。
+
+■ app/src/test/.../usb/JpegFrameParserTest.java（新規）
+- 分割受信・ノイズ・途中で欠けた画像・壊れた長さの扱いを確認する単体テスト。
+
+■ 未確認事項
+- Android Studio でのビルド（assembleDebug）と実機での動作は未確認（作業環境に Android SDK がないため）。
+    JpegFrameParser の単体テストは PC の Java で実行して成功。UsbCameraReceiver は Android API に対して
+    コンパイルが通ることのみ確認。MainActivity の変更はコンパイル未確認。
+- ESP32 のスケッチはコンパイル・書き込み未確認（ピン設定は arduino-esp32 の CameraWebServer 例と照合済み）。
+- 実際に使っている ESP32-S3 ボードの種類と、受信速度（枚/秒）は未確認。

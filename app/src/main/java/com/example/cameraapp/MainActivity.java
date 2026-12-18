@@ -13,7 +13,9 @@ import android.location.Location;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -54,6 +56,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.example.cameraapp.model.AbnormalRecord;
+import com.example.cameraapp.usb.UsbCameraReceiver;
 import com.example.cameraapp.model.AbnormalRepository;
 import com.example.cameraapp.yolo.YoloDetector;
 
@@ -92,6 +95,14 @@ public class MainActivity extends AppCompatActivity {
     private final BestFrameSelector diseaseSelector = new BestFrameSelector(BEST_FRAME_WINDOW_MS);
     private final BestFrameSelector abnormalSelector = new BestFrameSelector(BEST_FRAME_WINDOW_MS);
 
+    // USB（ESP32）からの画像入力。ON の間はスマホのカメラの代わりに USB の画像を判別する
+    private UsbCameraReceiver usbReceiver;
+    private volatile boolean usbInputEnabled = false;
+    private ImageView usbPreviewView;
+    private TextView usbStatusText;
+    // 表示待ちの USB 画像（UI スレッドの処理が追いつかないときは最新の 1 枚だけ表示する）
+    private final java.util.concurrent.atomic.AtomicReference<Bitmap> pendingUsbPreview = new java.util.concurrent.atomic.AtomicReference<>();
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -123,7 +134,62 @@ public class MainActivity extends AppCompatActivity {
 
         loadFieldSettings();
         setupButtons();
+        setupUsbInput();
         checkPermissionsAndStart();
+    }
+
+    private void setupUsbInput() {
+        usbPreviewView = findViewById(R.id.usbPreviewView);
+        usbStatusText = findViewById(R.id.usbStatusText);
+        usbReceiver = new UsbCameraReceiver(this, new UsbCameraReceiver.Callback() {
+            @Override
+            public void onFrame(Bitmap bitmap) {
+                onUsbFrame(bitmap);
+            }
+
+            @Override
+            public void onStatus(String message, boolean connected) {
+                runOnUiThread(() -> {
+                    if (usbInputEnabled) usbStatusText.setText(message);
+                });
+            }
+        });
+        Button btnUsb = findViewById(R.id.btnUsb);
+        if (btnUsb != null) {
+            btnUsb.setOnClickListener(v -> setUsbInputEnabled(!usbInputEnabled));
+        }
+        // 画面を開いたときに ESP32 がつながっていれば、自動で USB 入力にする
+        if (usbReceiver.hasCandidateDevice()) setUsbInputEnabled(true);
+    }
+
+    private void setUsbInputEnabled(boolean enabled) {
+        usbInputEnabled = enabled;
+        Button btnUsb = findViewById(R.id.btnUsb);
+        if (btnUsb != null) btnUsb.setText(enabled ? "カメラに戻す" : "USB入力");
+        usbStatusText.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        usbPreviewView.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        previewView.setVisibility(enabled ? View.INVISIBLE : View.VISIBLE);
+        if (enabled) {
+            usbStatusText.setText("USB入力: 接続中…");
+            usbReceiver.start();
+        } else {
+            usbReceiver.stop();
+            usbPreviewView.setImageDrawable(null);
+        }
+    }
+
+    /** USB から画像を 1 枚受け取ったとき（USB の受信スレッド） */
+    private void onUsbFrame(Bitmap bmp) {
+        if (!usbInputEnabled) return;
+        latestBitmap = bmp;
+        if (pendingUsbPreview.getAndSet(bmp) == null) {
+            runOnUiThread(() -> {
+                Bitmap latest = pendingUsbPreview.getAndSet(null);
+                if (latest != null && usbInputEnabled) usbPreviewView.setImageBitmap(latest);
+            });
+        }
+        // カメラの映像と同じく、前のフレームの判別中でなければ判別に回す
+        if (!isProcessingFrame) processIncomingBitmap(bmp, false);
     }
 
     private void uploadTestFile() {
@@ -441,6 +507,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void analyzeFrame(ImageProxy image) {
         try {
+            // USB 入力中はスマホのカメラの映像を使わない
+            if (usbInputEnabled) return;
             Bitmap bmp = imageProxyToBitmap(image);
             if (bmp != null) {
                 latestBitmap = bmp;
@@ -497,6 +565,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (usbReceiver != null) usbReceiver.stop();
         cameraExecutor.shutdown();
         if (plantClassifier != null) plantClassifier.close();
     }
