@@ -148,6 +148,8 @@ public class MainActivity extends AppCompatActivity {
             public void onStateChanged(PiTetherLink.State state, String message) {
                 piStatusText = state == PiTetherLink.State.CONNECTED ? "Pi: 接続中" : "Pi: 未接続";
                 updateTetherStatus();
+                // つないだら、Pi の区画をアプリの今の区画に合わせる
+                if (state == PiTetherLink.State.CONNECTED) sendAreaToPi();
                 if (message != null) Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
             }
 
@@ -225,17 +227,23 @@ public class MainActivity extends AppCompatActivity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    /** 音声で「次へ」と聞こえた：Pi とアプリの両方を次の区画へ進める */
+    /** 音声で「次へ」と聞こえた：アプリを次の区画へ進め、Pi にも同じ区画を送る */
     private void onVoiceNext(String heard) {
         Log.i("Voice", "次へ: " + heard);
         goToNextCell();
     }
 
-    /** Pi がつながっていれば「次の区画へ」（N）を送る */
-    private void sendNextToPi() {
-        if (piLink != null && piLink.isConnected()) {
-            piLink.sendCommand("N");
-        }
+    /**
+     * Pi がつながっていれば、アプリの今の区画を "A 行 列"（0 始まり）で送る。
+     * 区画の数え方はアプリの設定画面の行×列に合わせる（2026-12-18 決定）。
+     * Pi 側の "N"（次の区画）は Pi 自身の区画数で進むため使わない。
+     */
+    private void sendAreaToPi() {
+        if (piLink == null || !piLink.isConnected()) return;
+        int zeroIndex = currentCellIndex - 1;
+        int row = zeroIndex / gridCols;
+        int col = zeroIndex % gridCols;
+        piLink.sendCommand(String.format(Locale.US, "A %d %d", row, col));
     }
 
     @Override
@@ -613,9 +621,9 @@ public class MainActivity extends AppCompatActivity {
         // 区画が変わる場合は異常記録を停止し、保存待ちのフレームを保存する
         stopAbnormalRecording();
         if (currentCellIndex < totalCells) {
-            // ボタンでも音声でも、Pi の区画も一緒に進める
-            sendNextToPi();
             currentCellIndex++;
+            // ボタンでも音声でも、Pi の区画も同じ区画にする
+            sendAreaToPi();
             Toast.makeText(this, "区画: " + currentCellIndex, Toast.LENGTH_SHORT).show();
         } else {
             finishWork();
