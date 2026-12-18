@@ -57,6 +57,9 @@ dependencies {
     implementation("com.amplifyframework:core:2.35.0")
 
     implementation("androidx.cardview:cardview:1.0.0")
+
+    // Pi（装着カメラ）との USB シリアル（CDC ACM）。3.5.0 以降は CDC ACM を自動で見つける
+    implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
     implementation("androidx.documentfile:documentfile:1.0.1")
 
     implementation(libs.androidx.runtime)

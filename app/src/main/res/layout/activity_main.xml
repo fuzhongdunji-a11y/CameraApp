@@ -27,6 +27,16 @@
             android:gravity="center"
             android:padding="8dp"/>
 
+        <!-- Pi（装着カメラ）との USB 接続と音声「次へ」の状態 -->
+        <TextView
+            android:id="@+id/tetherStatusTextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Pi: 未接続 ／ 音声: 停止"
+            android:textSize="14sp"
+            android:gravity="center"
+            android:padding="4dp"/>
+
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="▼ 検出箇所切り抜き"/>
         <ImageView
             android:id="@+id/croppedImageView"
@@ -67,6 +77,7 @@
             <Button android:id="@+id/btnReport" android:text="報告/戻る" android:backgroundTint="#4CAF50" android:layout_columnWeight="1"/>
             <Button android:id="@+id/btnFinish" android:text="判定履歴" android:layout_columnWeight="1"/>
             <Button android:id="@+id/btnVoice" android:text="音声開始" android:layout_columnWeight="1"/>
+            <Button android:id="@+id/btnPiConnect" android:text="Pi接続" android:layout_columnWeight="1"/>
         </GridLayout>
 
         <com.example.cameraapp.yolo.BoundingBoxView

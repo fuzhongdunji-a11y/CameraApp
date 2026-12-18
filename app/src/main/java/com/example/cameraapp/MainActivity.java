@@ -13,6 +13,7 @@ import android.location.Location;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -56,10 +57,13 @@ import java.util.concurrent.Executors;
 import com.example.cameraapp.model.AbnormalRecord;
 import com.example.cameraapp.model.AbnormalRepository;
 import com.example.cameraapp.yolo.YoloDetector;
+import com.example.cameraapp.tether.PiTetherLink;
+import com.example.cameraapp.voice.NextVoiceListener;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int CAMERA_PERMISSION_CODE = 100;
+    private static final int AUDIO_PERMISSION_CODE = 101;
     private PreviewView previewView;
     private TextView resultTextView;
     private ExecutorService cameraExecutor;
@@ -92,6 +96,13 @@ public class MainActivity extends AppCompatActivity {
     private final BestFrameSelector diseaseSelector = new BestFrameSelector(BEST_FRAME_WINDOW_MS);
     private final BestFrameSelector abnormalSelector = new BestFrameSelector(BEST_FRAME_WINDOW_MS);
 
+    // Pi（装着カメラ）との USB シリアル接続と、音声「次へ」
+    private PiTetherLink piLink;
+    private NextVoiceListener voiceListener;
+    private TextView tetherStatusTextView;
+    private String piStatusText = "Pi: 未接続";
+    private String voiceStatusText = "音声: 停止";
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -123,7 +134,120 @@ public class MainActivity extends AppCompatActivity {
 
         loadFieldSettings();
         setupButtons();
+        setupTetherAndVoice();
         checkPermissionsAndStart();
+    }
+
+    // ===== Pi（装着カメラ）との接続と音声「次へ」 =====
+
+    private void setupTetherAndVoice() {
+        tetherStatusTextView = findViewById(R.id.tetherStatusTextView);
+
+        piLink = new PiTetherLink(this, new PiTetherLink.Listener() {
+            @Override
+            public void onStateChanged(PiTetherLink.State state, String message) {
+                piStatusText = state == PiTetherLink.State.CONNECTED ? "Pi: 接続中" : "Pi: 未接続";
+                updateTetherStatus();
+                if (message != null) Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onArea(int row, int col) {
+                // Pi 側の区画（0 始まり）。画面表示は 1 始まり
+                piStatusText = String.format(Locale.getDefault(), "Pi: 接続中 区画 %d行%d列", row + 1, col + 1);
+                updateTetherStatus();
+            }
+
+            @Override
+            public void onStatus(boolean capturing, float greenRatio) {
+                String area = piStatusText.contains("区画") ? piStatusText.substring(piStatusText.indexOf("区画")) : "";
+                piStatusText = String.format(Locale.getDefault(), "Pi: %s 緑%.2f %s",
+                        capturing ? "撮影中" : "停止中", greenRatio, area).trim();
+                updateTetherStatus();
+            }
+
+            @Override
+            public void onLog(String message) {
+                Log.i("PiTether", message);
+            }
+
+            // onImage（Pi の画像）はまだ使わない。受信・判別に使うときはここで受け取る
+        });
+        piLink.start();
+
+        voiceListener = new NextVoiceListener(this, new NextVoiceListener.Callback() {
+            @Override
+            public void onNext(String heard) {
+                onVoiceNext(heard);
+            }
+
+            @Override
+            public void onStatus(String message) {
+                voiceStatusText = "音声: " + message;
+                updateTetherStatus();
+            }
+        });
+
+        findViewById(R.id.btnPiConnect).setOnClickListener(v -> piLink.connect());
+        findViewById(R.id.btnVoice).setOnClickListener(v -> {
+            if (voiceListener.isActive()) stopVoice();
+            else startVoiceWithPermission();
+        });
+
+        // すでに Pi がつながっていればそのまま接続する
+        piLink.connect();
+    }
+
+    private void updateTetherStatus() {
+        if (tetherStatusTextView != null) tetherStatusTextView.setText(piStatusText + " ／ " + voiceStatusText);
+    }
+
+    private void startVoiceWithPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoice();
+        } else {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION_CODE);
+        }
+    }
+
+    private void startVoice() {
+        voiceListener.start();
+        if (voiceListener.isActive()) {
+            ((Button) findViewById(R.id.btnVoice)).setText("音声停止");
+            // 画面が消えると聞き取りが止まるので、待ち受け中は画面をつけたままにする
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void stopVoice() {
+        voiceListener.stop();
+        ((Button) findViewById(R.id.btnVoice)).setText("音声開始");
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    /** 音声で「次へ」と聞こえた：Pi とアプリの両方を次の区画へ進める */
+    private void onVoiceNext(String heard) {
+        Log.i("Voice", "次へ: " + heard);
+        goToNextCell();
+    }
+
+    /** Pi がつながっていれば「次の区画へ」（N）を送る */
+    private void sendNextToPi() {
+        if (piLink != null && piLink.isConnected()) {
+            piLink.sendCommand("N");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == AUDIO_PERMISSION_CODE) {
+            if (granted) startVoice();
+            else Toast.makeText(this, "マイクの許可がないため音声入力を使えません", Toast.LENGTH_SHORT).show();
+        } else if (requestCode == CAMERA_PERMISSION_CODE && granted) {
+            startCamera();
+        }
     }
 
     private void uploadTestFile() {
@@ -408,6 +532,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         saveData(); // 画面を離れる時に常に保存
+        // 画面を離れたらマイクを止める（裏で聞き続けない）
+        if (voiceListener != null && voiceListener.isActive()) stopVoice();
     }
 
     private void loadFieldSettings() {
@@ -487,6 +613,8 @@ public class MainActivity extends AppCompatActivity {
         // 区画が変わる場合は異常記録を停止し、保存待ちのフレームを保存する
         stopAbnormalRecording();
         if (currentCellIndex < totalCells) {
+            // ボタンでも音声でも、Pi の区画も一緒に進める
+            sendNextToPi();
             currentCellIndex++;
             Toast.makeText(this, "区画: " + currentCellIndex, Toast.LENGTH_SHORT).show();
         } else {
@@ -499,5 +627,7 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
         cameraExecutor.shutdown();
         if (plantClassifier != null) plantClassifier.close();
+        if (voiceListener != null) voiceListener.stop();
+        if (piLink != null) piLink.shutdown();
     }
 }

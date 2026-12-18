@@ -550,3 +550,39 @@
 ■ 未確認事項
 - 判定ごとの確信度（%）と、ピーマン以外の作物での実機確認は未確認。
 - 圃場（ハウス内）で撮った画像での精度は未評価。
+
+========================================
+2026-12-18  Pi（装着カメラ）との USB 接続と、音声「次へ」で次の区画へ
+========================================
+
+■ 追加: tether/TetherPacketParser.java
+- Pi（tether_camera.py）/ ESP32（Sketch_08）から届くパケット（0xA5 0x5A | 種類 | 長さ | 中身）を分ける。
+    種類 1 画像・2 文字・3 区画・4 状態・5 確認用映像に対応。途中で切れたデータ・ゴミ・長さの読み違いにも対応。
+
+■ 追加: tether/PiTetherLink.java
+- usb-serial-for-android 3.12.0 で Pi の USB シリアル（CDC ACM）を開き、コマンド（"N\n" など）を送り、パケットを受け取る。
+- USB の使用許可の確認、抜き差しの検出（つないだら自動で接続、外れたら切断）。
+- Pi の画像（種類 1）は受け取れるが、アプリではまだ使っていない（onImage で受け取れるようにしてある）。
+
+■ 追加: voice/NextVoiceListener.java, voice/VoiceCommandMatcher.java
+- Android の SpeechRecognizer（日本語・端末内の認識を優先）で聞き続け、「次へ」と聞こえたら次の区画へ進む。
+    「次え」「つぎへ」「ツギヘ」「次」など認識の揺れも受け付ける。途中結果で反応し、同じ発話で 2 回進まないようにした。
+
+■ MainActivity / activity_main.xml
+- 「音声開始」ボタン（これまで未接続だった）で音声の待ち受けを開始・停止。マイクの許可を求める。待ち受け中は画面をつけたまま。
+- 「Pi接続」ボタンと、Pi の接続・撮影状態・区画・緑の割合と音声の状態を表示する欄を追加。
+- 次の区画へ進むとき（ボタン・音声とも）、Pi がつながっていれば "N" を送って Pi の区画も進める。
+- 画面を離れたら音声の待ち受けを止める。
+- onRequestPermissionsResult を追加（これまでカメラの許可を初めて許可したときにカメラが始まらなかった）。
+
+■ 設定
+- settings.gradle.kts に jitpack.io を追加、app/build.gradle.kts に usb-serial-for-android を追加。
+- AndroidManifest.xml に usb.host（必須ではない）と、音声認識サービスを見つけるための <queries> を追加。
+
+■ テスト
+- TetherPacketParserTest、VoiceCommandMatcherTest を追加（JUnit 単体で 5 件成功を確認）。
+
+■ 未確認事項
+- Android Studio でのビルド（assembleDebug）は未確認（作業環境に Android SDK がないため）。
+- 実機（スマホ + Pi）での USB 接続・音声認識は未確認。
+- Pi 側の区画は MAX_ROW, MAX_COL = 1, 1（2×2）で、アプリの区画数（設定画面の行×列）とは別に数えている。合わせる方法は未定。

@@ -13,6 +13,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // usb-serial-for-android（Pi との USB シリアル）
+        maven(url = "https://jitpack.io")
     }
 }
 
