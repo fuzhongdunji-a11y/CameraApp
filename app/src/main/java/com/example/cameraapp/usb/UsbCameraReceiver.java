@@ -46,6 +46,11 @@ public class UsbCameraReceiver {
         /** カメラ側のログ（受信スレッド） */
         default void onDeviceLog(String text) {}
 
+        /** SD の控えの取り込み（PiCaptureFetcher に渡す）。USB の受信スレッドで呼ばれる */
+        default void onRunList(String text) {}
+        default void onFile(String path, byte[] data) {}
+        default void onFetchDone(String text) {}
+
         /** USB 機器を開いて受信を始めたとき（UI スレッド） */
         default void onConnected() {}
 
@@ -271,6 +276,21 @@ public class UsbCameraReceiver {
             @Override
             public void onArea(int row, int col) {
                 callback.onArea(row, col);
+            }
+
+            @Override
+            public void onRunList(String text) {
+                callback.onRunList(text);
+            }
+
+            @Override
+            public void onFile(String path, byte[] data) {
+                callback.onFile(path, data);
+            }
+
+            @Override
+            public void onFetchDone(String text) {
+                callback.onFetchDone(text);
             }
 
             @Override

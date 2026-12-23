@@ -93,6 +93,7 @@
             <Button android:id="@+id/btnFinish" android:text="判定履歴" android:layout_columnWeight="1"/>
             <Button android:id="@+id/btnVoice" android:text="音声開始" android:layout_columnWeight="1"/>
             <Button android:id="@+id/btnUsb" android:text="USB入力" android:layout_columnWeight="1"/>
+            <Button android:id="@+id/btnPiFetch" android:text="Pi写真取込" android:layout_columnWeight="1"/>
         </GridLayout>
 
         <com.example.cameraapp.yolo.BoundingBoxView

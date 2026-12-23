@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -56,13 +57,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.example.cameraapp.model.AbnormalRecord;
+import com.example.cameraapp.usb.PiCaptureFetcher;
 import com.example.cameraapp.usb.UsbCameraReceiver;
+import com.example.cameraapp.voice.NextVoiceListener;
 import com.example.cameraapp.model.AbnormalRepository;
 import com.example.cameraapp.yolo.YoloDetector;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int CAMERA_PERMISSION_CODE = 100;
+    private static final int AUDIO_PERMISSION_CODE = 101;
+
+    // 音声「次へ」で次の区画へ（装着カメラにつないでいれば区画も送る）
+    private NextVoiceListener voiceListener;
     private PreviewView previewView;
     private TextView resultTextView;
     private ExecutorService cameraExecutor;
@@ -76,6 +83,15 @@ public class MainActivity extends AppCompatActivity {
     private String selectedPlant = "ピーマン";
     private int currentCellIndex = 1;
     private int gridCols = 5;
+    private int gridRows = 3;
+    // 装着カメラのプログラムが再起動した直後に送ってくる区画 (0,0) で、アプリの区画が戻らないようにする（UI スレッドのみ）
+    private long ignoreCameraAreaUntil = 0;
+
+    // 装着カメラの SD の控えをスマホに取り込む（PC の pi_fetch と同じ）
+    private PiCaptureFetcher piFetcher;
+    private volatile long piFetchLastActivity = 0;
+    private static final long PI_FETCH_TIMEOUT_MS = 30000;
+    private final android.os.Handler fetchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private int totalCells = 15;
 
     private volatile boolean isProcessingFrame = false;
@@ -138,6 +154,7 @@ public class MainActivity extends AppCompatActivity {
         loadFieldSettings();
         setupButtons();
         setupUsbInput();
+        setupVoice();
         checkPermissionsAndStart();
     }
 
@@ -161,8 +178,41 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onConnected() {
-                // つないだときは、アプリで選んでいる区画をカメラに合わせる
-                sendAreaToUsbCamera();
+                // つないだときは、カメラの区画数（設定画面の行×列）と今の区画をアプリに合わせる
+                runOnUiThread(() -> sendGridAndAreaToUsbCamera());
+            }
+
+            @Override
+            public void onRunList(String text) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                if (piFetcher != null) piFetcher.onRunList(text);
+            }
+
+            @Override
+            public void onFile(String path, byte[] data) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                if (piFetcher != null) piFetcher.onFile(path, data);
+            }
+
+            @Override
+            public void onFetchDone(String text) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                if (piFetcher != null) piFetcher.onFetchDone(text);
+            }
+
+            @Override
+            public void onDeviceLog(String text) {
+                Log.i("UsbCamera", "カメラ: " + text);
+                // カメラのプログラムが起動し直した（カメラが固まったときの自動再起動など）。
+                // USB はつながったままなので onConnected は呼ばれない。起動直後の区画 (0,0) は無視し、
+                // 準備ができたら区画数と今の区画を送り直す
+                String t = text.trim();
+                if (t.equals("boot") || t.equals("ready")) {
+                    runOnUiThread(() -> {
+                        ignoreCameraAreaUntil = SystemClock.elapsedRealtime() + 3000;
+                        if (t.equals("ready")) sendGridAndAreaToUsbCamera();
+                    });
+                }
             }
 
             @Override
@@ -183,8 +233,68 @@ public class MainActivity extends AppCompatActivity {
         if (btnUsb != null) {
             btnUsb.setOnClickListener(v -> setUsbInputEnabled(!usbInputEnabled));
         }
+        setupPiFetch();
         // 画面を開いたときに装着カメラがつながっていれば、自動で USB 入力にする
         if (usbReceiver.hasCandidateDevice()) setUsbInputEnabled(true);
+    }
+
+    // ===== 装着カメラの SD の控えを取り込む =====
+
+    private void setupPiFetch() {
+        // 保存先: Android/data/com.example.cameraapp/files/pi_captures/runNNNN/（PC と USB でつなぐと見られる）
+        java.io.File base = getExternalFilesDir("pi_captures");
+        if (base == null) base = new java.io.File(getFilesDir(), "pi_captures");
+        piFetcher = new PiCaptureFetcher(base, line -> usbReceiver.sendCommand(line), new PiCaptureFetcher.Listener() {
+            @Override
+            public void onProgress(String message) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                runOnUiThread(() -> {
+                    usbLinkText = "Pi写真取込: " + message;
+                    updateUsbStatusText();
+                });
+            }
+
+            @Override
+            public void onFinished(boolean ok, String message) {
+                runOnUiThread(() -> {
+                    fetchHandler.removeCallbacksAndMessages(null);
+                    usbLinkText = "Pi写真取込: " + message;
+                    updateUsbStatusText();
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    Button b = findViewById(R.id.btnPiFetch);
+                    if (b != null) b.setText("Pi写真取込");
+                });
+            }
+        });
+        Button btn = findViewById(R.id.btnPiFetch);
+        if (btn != null) btn.setOnClickListener(v -> onPiFetchClicked());
+    }
+
+    private void onPiFetchClicked() {
+        if (piFetcher.isActive()) {
+            piFetcher.cancel("取り込みを中止しました");
+            return;
+        }
+        if (!usbInputEnabled) {
+            Toast.makeText(this, "先に装着カメラを USB でつないで「USB入力」にしてください", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ((Button) findViewById(R.id.btnPiFetch)).setText("取込中止");
+        piFetchLastActivity = SystemClock.elapsedRealtime();
+        piFetcher.start();
+        schedulePiFetchWatchdog();
+    }
+
+    /** Pi から返事が来なくなったら中止する（古い tether_camera.py は "L" / "F" に答えない） */
+    private void schedulePiFetchWatchdog() {
+        fetchHandler.postDelayed(() -> {
+            if (!piFetcher.isActive()) return;
+            if (SystemClock.elapsedRealtime() - piFetchLastActivity > PI_FETCH_TIMEOUT_MS) {
+                piFetcher.cancel("Pi から返事がありません（Pi のプログラムが古い可能性があります。pi_deploy で更新してください）");
+            } else {
+                schedulePiFetchWatchdog();
+            }
+        }, 5000);
     }
 
     private void setUsbInputEnabled(boolean enabled) {
@@ -200,6 +310,7 @@ public class MainActivity extends AppCompatActivity {
             updateUsbStatusText();
             usbReceiver.start();
         } else {
+            if (piFetcher != null) piFetcher.cancel("USB 入力をやめたので取り込みを中止しました");
             usbReceiver.stop();
             usbPreviewView.setImageDrawable(null);
         }
@@ -221,6 +332,8 @@ public class MainActivity extends AppCompatActivity {
         if (!usbInputEnabled) return;
         int cell = row * gridCols + col + 1;
         if (cell == currentCellIndex) return;
+        // カメラの再起動直後の区画は、アプリが送り直す区画で上書きされるので無視する
+        if (SystemClock.elapsedRealtime() < ignoreCameraAreaUntil) return;
         if (col >= gridCols || cell > totalCells) {
             Toast.makeText(this, "カメラの区画(行" + (row + 1) + ", 列" + (col + 1) + ")はフィールドの範囲外です", Toast.LENGTH_SHORT).show();
             return;
@@ -232,6 +345,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** アプリで区画を変えたことを装着カメラに知らせる */
+    private void sendGridAndAreaToUsbCamera() {
+        if (!usbInputEnabled || usbReceiver == null) return;
+        usbReceiver.sendCommand(String.format(Locale.US, "S %d %d", gridRows, gridCols));
+        sendAreaToUsbCamera();
+    }
+
     private void sendAreaToUsbCamera() {
         if (!usbInputEnabled || usbReceiver == null) return;
         int[] rc = cellToRowCol(currentCellIndex);
@@ -534,12 +653,72 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         saveData(); // 画面を離れる時に常に保存
+        // 画面を離れたらマイクを止める（裏で聞き続けない）
+        if (voiceListener != null && voiceListener.isActive()) stopVoice();
+    }
+
+    // ===== 音声「次へ」 =====
+
+    private void setupVoice() {
+        voiceListener = new NextVoiceListener(this, new NextVoiceListener.Callback() {
+            @Override
+            public void onNext(String heard) {
+                Log.i("Voice", "次へ: " + heard);
+                // ボタンと同じ。装着カメラにつないでいれば "A 行 列" も送られる
+                goToNextCell();
+            }
+
+            @Override
+            public void onStatus(String message) {
+                Toast.makeText(MainActivity.this, "音声: " + message, Toast.LENGTH_SHORT).show();
+            }
+        });
+        findViewById(R.id.btnVoice).setOnClickListener(v -> {
+            if (voiceListener.isActive()) stopVoice();
+            else startVoiceWithPermission();
+        });
+    }
+
+    private void startVoiceWithPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoice();
+        } else {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION_CODE);
+        }
+    }
+
+    private void startVoice() {
+        voiceListener.start();
+        if (voiceListener.isActive()) {
+            ((Button) findViewById(R.id.btnVoice)).setText("音声停止");
+            // 画面が消えると聞き取りが止まるので、待ち受け中は画面をつけたままにする
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void stopVoice() {
+        voiceListener.stop();
+        ((Button) findViewById(R.id.btnVoice)).setText("音声開始");
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == AUDIO_PERMISSION_CODE) {
+            if (granted) startVoice();
+            else Toast.makeText(this, "マイクの許可がないため音声入力を使えません", Toast.LENGTH_SHORT).show();
+        } else if (requestCode == CAMERA_PERMISSION_CODE && granted) {
+            startCamera();
+        }
     }
 
     private void loadFieldSettings() {
         SharedPreferences prefs = getSharedPreferences("field_setting", MODE_PRIVATE);
-        gridCols = prefs.getInt("cols", 5);
-        totalCells = prefs.getInt("rows", 3) * gridCols;
+        gridCols = Math.max(1, prefs.getInt("cols", 5));
+        gridRows = Math.max(1, prefs.getInt("rows", 3));
+        totalCells = gridRows * gridCols;
     }
 
     private void checkPermissionsAndStart() {
@@ -627,6 +806,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         if (usbReceiver != null) usbReceiver.stop();
+        if (voiceListener != null) voiceListener.stop();
         cameraExecutor.shutdown();
         if (plantClassifier != null) plantClassifier.close();
     }
