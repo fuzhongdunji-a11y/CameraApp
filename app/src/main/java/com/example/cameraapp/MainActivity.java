@@ -57,6 +57,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import com.example.cameraapp.model.AbnormalRecord;
+import com.example.cameraapp.usb.PiCaptureFetcher;
 import com.example.cameraapp.usb.UsbCameraReceiver;
 import com.example.cameraapp.voice.NextVoiceListener;
 import com.example.cameraapp.model.AbnormalRepository;
@@ -85,6 +86,12 @@ public class MainActivity extends AppCompatActivity {
     private int gridRows = 3;
     // 装着カメラのプログラムが再起動した直後に送ってくる区画 (0,0) で、アプリの区画が戻らないようにする（UI スレッドのみ）
     private long ignoreCameraAreaUntil = 0;
+
+    // 装着カメラの SD の控えをスマホに取り込む（PC の pi_fetch と同じ）
+    private PiCaptureFetcher piFetcher;
+    private volatile long piFetchLastActivity = 0;
+    private static final long PI_FETCH_TIMEOUT_MS = 30000;
+    private final android.os.Handler fetchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private int totalCells = 15;
 
     private volatile boolean isProcessingFrame = false;
@@ -176,6 +183,24 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onRunList(String text) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                if (piFetcher != null) piFetcher.onRunList(text);
+            }
+
+            @Override
+            public void onFile(String path, byte[] data) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                if (piFetcher != null) piFetcher.onFile(path, data);
+            }
+
+            @Override
+            public void onFetchDone(String text) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                if (piFetcher != null) piFetcher.onFetchDone(text);
+            }
+
+            @Override
             public void onDeviceLog(String text) {
                 Log.i("UsbCamera", "カメラ: " + text);
                 // カメラのプログラムが起動し直した（カメラが固まったときの自動再起動など）。
@@ -208,8 +233,68 @@ public class MainActivity extends AppCompatActivity {
         if (btnUsb != null) {
             btnUsb.setOnClickListener(v -> setUsbInputEnabled(!usbInputEnabled));
         }
+        setupPiFetch();
         // 画面を開いたときに装着カメラがつながっていれば、自動で USB 入力にする
         if (usbReceiver.hasCandidateDevice()) setUsbInputEnabled(true);
+    }
+
+    // ===== 装着カメラの SD の控えを取り込む =====
+
+    private void setupPiFetch() {
+        // 保存先: Android/data/com.example.cameraapp/files/pi_captures/runNNNN/（PC と USB でつなぐと見られる）
+        java.io.File base = getExternalFilesDir("pi_captures");
+        if (base == null) base = new java.io.File(getFilesDir(), "pi_captures");
+        piFetcher = new PiCaptureFetcher(base, line -> usbReceiver.sendCommand(line), new PiCaptureFetcher.Listener() {
+            @Override
+            public void onProgress(String message) {
+                piFetchLastActivity = SystemClock.elapsedRealtime();
+                runOnUiThread(() -> {
+                    usbLinkText = "Pi写真取込: " + message;
+                    updateUsbStatusText();
+                });
+            }
+
+            @Override
+            public void onFinished(boolean ok, String message) {
+                runOnUiThread(() -> {
+                    fetchHandler.removeCallbacksAndMessages(null);
+                    usbLinkText = "Pi写真取込: " + message;
+                    updateUsbStatusText();
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    Button b = findViewById(R.id.btnPiFetch);
+                    if (b != null) b.setText("Pi写真取込");
+                });
+            }
+        });
+        Button btn = findViewById(R.id.btnPiFetch);
+        if (btn != null) btn.setOnClickListener(v -> onPiFetchClicked());
+    }
+
+    private void onPiFetchClicked() {
+        if (piFetcher.isActive()) {
+            piFetcher.cancel("取り込みを中止しました");
+            return;
+        }
+        if (!usbInputEnabled) {
+            Toast.makeText(this, "先に装着カメラを USB でつないで「USB入力」にしてください", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ((Button) findViewById(R.id.btnPiFetch)).setText("取込中止");
+        piFetchLastActivity = SystemClock.elapsedRealtime();
+        piFetcher.start();
+        schedulePiFetchWatchdog();
+    }
+
+    /** Pi から返事が来なくなったら中止する（古い tether_camera.py は "L" / "F" に答えない） */
+    private void schedulePiFetchWatchdog() {
+        fetchHandler.postDelayed(() -> {
+            if (!piFetcher.isActive()) return;
+            if (SystemClock.elapsedRealtime() - piFetchLastActivity > PI_FETCH_TIMEOUT_MS) {
+                piFetcher.cancel("Pi から返事がありません（Pi のプログラムが古い可能性があります。pi_deploy で更新してください）");
+            } else {
+                schedulePiFetchWatchdog();
+            }
+        }, 5000);
     }
 
     private void setUsbInputEnabled(boolean enabled) {
@@ -225,6 +310,7 @@ public class MainActivity extends AppCompatActivity {
             updateUsbStatusText();
             usbReceiver.start();
         } else {
+            if (piFetcher != null) piFetcher.cancel("USB 入力をやめたので取り込みを中止しました");
             usbReceiver.stop();
             usbPreviewView.setImageDrawable(null);
         }

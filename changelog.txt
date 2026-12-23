@@ -639,3 +639,27 @@
 
 ■ 未確認事項
 - ビルド・実機（Pi の再起動中にスマホをつないだままにする）は未確認。
+
+========================================
+2026-12-23  装着カメラの SD の控えをアプリのボタンで取り込む（pi_fetch のスマホ版）
+========================================
+
+■ 追加: usb/PiCaptureFetcher.java
+- "L" で Pi の ~/captures の一覧（種類 6）を聞き、スマホにまだ揃っていない run だけを 1 つずつ "F runNNNN" で頼む。
+    届いたファイル（種類 7）を保存し、終わり（種類 8）で次の run へ進む。同じ枚数の写真がすでにある run は取り込まない。
+- 保存先: Android/data/com.example.cameraapp/files/pi_captures/runNNNN/（写真と log.csv）。一時ファイルに書いてから名前を変える。
+
+■ usb/TetherPacketParser.java, usb/UsbCameraReceiver.java
+- 種類 6（一覧）・7（ファイル）・8（終わり）を読めるようにした。種類 7 のパスは "runNNNN/名前.jpg|csv" の形だけ受け付ける
+    （フォルダの外に書き込まれないように）。
+
+■ MainActivity / activity_main.xml
+- 「Pi写真取込」ボタンを追加（USB 入力中のみ）。もう一度押すと中止。進み具合は USB の状態欄に出す。
+- Pi から 30 秒返事がなければ中止する。
+
+■ テスト
+- PiCaptureFetcherTest を追加（偽の Pi で一覧→取り込み→2 回目は取り込まない、エラー、不正なパスを確認）。
+    TetherPacketParserTest と合わせて 6 件成功。
+
+■ 未確認事項
+- Pi 側（tether_camera.py）の "L" / "F" 対応は Pi 側の作業で対応中。合わせた実機確認は未実施。ビルドも未確認。
