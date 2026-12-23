@@ -83,6 +83,8 @@ public class MainActivity extends AppCompatActivity {
     private int currentCellIndex = 1;
     private int gridCols = 5;
     private int gridRows = 3;
+    // 装着カメラのプログラムが再起動した直後に送ってくる区画 (0,0) で、アプリの区画が戻らないようにする（UI スレッドのみ）
+    private long ignoreCameraAreaUntil = 0;
     private int totalCells = 15;
 
     private volatile boolean isProcessingFrame = false;
@@ -170,8 +172,22 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onConnected() {
                 // つないだときは、カメラの区画数（設定画面の行×列）と今の区画をアプリに合わせる
-                usbReceiver.sendCommand(String.format(Locale.US, "S %d %d", gridRows, gridCols));
-                sendAreaToUsbCamera();
+                runOnUiThread(() -> sendGridAndAreaToUsbCamera());
+            }
+
+            @Override
+            public void onDeviceLog(String text) {
+                Log.i("UsbCamera", "カメラ: " + text);
+                // カメラのプログラムが起動し直した（カメラが固まったときの自動再起動など）。
+                // USB はつながったままなので onConnected は呼ばれない。起動直後の区画 (0,0) は無視し、
+                // 準備ができたら区画数と今の区画を送り直す
+                String t = text.trim();
+                if (t.equals("boot") || t.equals("ready")) {
+                    runOnUiThread(() -> {
+                        ignoreCameraAreaUntil = SystemClock.elapsedRealtime() + 3000;
+                        if (t.equals("ready")) sendGridAndAreaToUsbCamera();
+                    });
+                }
             }
 
             @Override
@@ -230,6 +246,8 @@ public class MainActivity extends AppCompatActivity {
         if (!usbInputEnabled) return;
         int cell = row * gridCols + col + 1;
         if (cell == currentCellIndex) return;
+        // カメラの再起動直後の区画は、アプリが送り直す区画で上書きされるので無視する
+        if (SystemClock.elapsedRealtime() < ignoreCameraAreaUntil) return;
         if (col >= gridCols || cell > totalCells) {
             Toast.makeText(this, "カメラの区画(行" + (row + 1) + ", 列" + (col + 1) + ")はフィールドの範囲外です", Toast.LENGTH_SHORT).show();
             return;
@@ -241,6 +259,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** アプリで区画を変えたことを装着カメラに知らせる */
+    private void sendGridAndAreaToUsbCamera() {
+        if (!usbInputEnabled || usbReceiver == null) return;
+        usbReceiver.sendCommand(String.format(Locale.US, "S %d %d", gridRows, gridCols));
+        sendAreaToUsbCamera();
+    }
+
     private void sendAreaToUsbCamera() {
         if (!usbInputEnabled || usbReceiver == null) return;
         int[] rc = cellToRowCol(currentCellIndex);
