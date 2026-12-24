@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 同じ画面のボタンは同じ高さ・同じ文字の大きさにそろえる -->
+    <dimen name="btn_height">56dp</dimen>
+    <dimen name="btn_text">16sp</dimen>
+    <dimen name="btn_gap">8dp</dimen>
+    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="card_radius">16dp</dimen>
+</resources>

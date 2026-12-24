@@ -1,72 +1,109 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<!-- 最初の画面。区画の設定・マップ・データを追加（作業開始）をこの画面にまとめた（2026-12-24） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/app_bg"
+    android:padding="@dimen/screen_padding">
 
     <TextView
         android:id="@+id/titleText"
+        style="@style/AppTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="圃場マップ"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        android:layout_marginTop="16dp"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"/>
+        android:text="圃場マップ"/>
 
+    <!-- 区画の設定（以前は最初の画面・圃場設定画面にあった） -->
+    <LinearLayout
+        android:id="@+id/cellSettingCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/AppSectionLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="区画"/>
+
+            <TextView
+                android:id="@+id/txtCellSetting"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="3行 × 5列（15区画）"
+                android:textColor="@color/app_text"
+                android:textSize="18sp"
+                android:textStyle="bold"/>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnFieldSettings"
+            style="@style/AppButton.Secondary"
+            android:layout_width="120dp"
+            android:text="区画を変更"/>
+    </LinearLayout>
+
+    <!-- マップ -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerView"
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_margin="16dp"
-        app:layout_constraintTop_toBottomOf="@id/titleText"
-        app:layout_constraintBottom_toTopOf="@id/btnCloudUpload"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"/>
+        android:layout_weight="1"
+        android:layout_marginTop="12dp"
+        android:padding="6dp"
+        android:clipToPadding="false"
+        android:background="@drawable/bg_card"/>
 
+    <!-- マップのすぐ下から作業（撮影）を始める -->
     <Button
-        android:id="@+id/btnCloudUpload"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:text="クラウドに保存"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="4dp"
-        app:layout_constraintBottom_toTopOf="@id/btnFieldSettings"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toStartOf="@id/btnBackNumber"/>
+        android:id="@+id/btnAddData"
+        style="@style/AppButton.Primary"
+        android:layout_width="match_parent"
+        android:layout_marginTop="12dp"
+        android:text="＋ データを追加（撮影開始）"/>
 
-    <Button
-        android:id="@+id/btnBackNumber"
-        android:layout_width="0dp"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="バックナンバー"
-        android:layout_marginStart="4dp"
-        android:layout_marginEnd="16dp"
-        app:layout_constraintBottom_toTopOf="@id/btnFieldSettings"
-        app:layout_constraintStart_toEndOf="@id/btnCloudUpload"
-        app:layout_constraintEnd_toEndOf="parent"/>
+        android:layout_marginTop="@dimen/btn_gap"
+        android:orientation="horizontal">
 
-    <Button
-        android:id="@+id/btnFieldSettings"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="圃場設定"
-        android:layout_margin="8dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toStartOf="@id/btnOfflineImport"/>
+        <Button
+            android:id="@+id/btnCloudUpload"
+            style="@style/AppButton.Secondary"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="クラウド保存"/>
 
-    <Button
-        android:id="@+id/btnOfflineImport"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="一括インポート"
-        android:layout_margin="8dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toEndOf="@id/btnFieldSettings"
-        app:layout_constraintEnd_toEndOf="parent"/>
+        <Button
+            android:id="@+id/btnBackNumber"
+            style="@style/AppButton.Secondary"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_marginStart="@dimen/btn_gap"
+            android:text="バックナンバー"/>
 
-</androidx.constraintlayout.widget.ConstraintLayout>
+        <Button
+            android:id="@+id/btnOfflineImport"
+            style="@style/AppButton.Secondary"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_marginStart="@dimen/btn_gap"
+            android:text="一括取込"/>
+    </LinearLayout>
+
+</LinearLayout>

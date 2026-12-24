@@ -1,7 +1,10 @@
 package com.example.cameraapp;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -9,6 +12,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.graphics.YuvImage;
+import android.hardware.usb.UsbManager;
 import android.location.Location;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -38,8 +42,8 @@ import com.example.cameraapp.data.CellResult;
 import com.example.cameraapp.data.ResultRepository;
 import com.example.cameraapp.inference.BestFrameSelector;
 import com.example.cameraapp.inference.InferencePipeline;
+import com.example.cameraapp.inference.LeafBackgroundRemover;
 import com.example.cameraapp.PlantClassifier;
-import com.example.cameraapp.ui.AbnormalListActivity;
 import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationServices;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -72,6 +76,9 @@ public class MainActivity extends AppCompatActivity {
     private NextVoiceListener voiceListener;
     private PreviewView previewView;
     private TextView resultTextView;
+    // 検出箇所（背景を除いた葉の写真）と今の区画の表示
+    private ImageView croppedImageView;
+    private TextView txtCurrentCell;
     private ExecutorService cameraExecutor;
     private FusedLocationProviderClient fusedLocationClient;
 
@@ -135,6 +142,8 @@ public class MainActivity extends AppCompatActivity {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
         previewView = findViewById(R.id.previewView);
         resultTextView = findViewById(R.id.resultTextView);
+        croppedImageView = findViewById(R.id.croppedImageView);
+        txtCurrentCell = findViewById(R.id.txtCurrentCell);
         cameraExecutor = Executors.newSingleThreadExecutor();
 
         selectedPlant = getIntent().getStringExtra("plant_type");
@@ -152,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         loadFieldSettings();
+        updateCurrentCellText();
         setupButtons();
         setupUsbInput();
         setupVoice();
@@ -229,14 +239,37 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
         });
-        Button btnUsb = findViewById(R.id.btnUsb);
-        if (btnUsb != null) {
-            btnUsb.setOnClickListener(v -> setUsbInputEnabled(!usbInputEnabled));
-        }
         setupPiFetch();
-        // 画面を開いたときに装着カメラがつながっていれば、自動で USB 入力にする
+        // 「USB入力」ボタンは廃止（2026-12-24）。装着カメラをつなぐと自動で USB 入力になり、外すとスマホのカメラに戻る。
+        // 画面を開いたときにつながっていれば、すぐに USB 入力にする
         if (usbReceiver.hasCandidateDevice()) setUsbInputEnabled(true);
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        ContextCompat.registerReceiver(this, usbAttachReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        usbAttachReceiverRegistered = true;
     }
+
+    private boolean usbAttachReceiverRegistered = false;
+
+    /** 装着カメラの抜き差しで、USB 入力とスマホのカメラを自動で切り替える */
+    private final BroadcastReceiver usbAttachReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                if (!usbInputEnabled && usbReceiver.hasCandidateDevice()) {
+                    setUsbInputEnabled(true);
+                    Toast.makeText(MainActivity.this, "装着カメラにつなぎました", Toast.LENGTH_SHORT).show();
+                }
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                if (usbInputEnabled && !usbReceiver.hasCandidateDevice()) {
+                    setUsbInputEnabled(false);
+                    Toast.makeText(MainActivity.this, "装着カメラが外れたので、スマホのカメラに戻しました", Toast.LENGTH_SHORT).show();
+                }
+            }
+        }
+    };
 
     // ===== 装着カメラの SD の控えを取り込む =====
 
@@ -276,7 +309,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (!usbInputEnabled) {
-            Toast.makeText(this, "先に装着カメラを USB でつないで「USB入力」にしてください", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "先に装着カメラを USB でつないでください", Toast.LENGTH_SHORT).show();
             return;
         }
         ((Button) findViewById(R.id.btnPiFetch)).setText("取込中止");
@@ -299,8 +332,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void setUsbInputEnabled(boolean enabled) {
         usbInputEnabled = enabled;
-        Button btnUsb = findViewById(R.id.btnUsb);
-        if (btnUsb != null) btnUsb.setText(enabled ? "カメラに戻す" : "USB入力");
+        Button btnPiFetch = findViewById(R.id.btnPiFetch);
+        if (btnPiFetch != null) btnPiFetch.setVisibility(enabled ? View.VISIBLE : View.GONE);
         usbStatusText.setVisibility(enabled ? View.VISIBLE : View.GONE);
         usbPreviewView.setVisibility(enabled ? View.VISIBLE : View.GONE);
         previewView.setVisibility(enabled ? View.INVISIBLE : View.VISIBLE);
@@ -341,6 +374,7 @@ public class MainActivity extends AppCompatActivity {
         // アプリの「次の区画へ」と同じく、異常記録を止めて保存待ちのフレームを保存してから切り替える
         stopAbnormalRecording();
         currentCellIndex = cell;
+        updateCurrentCellText();
         Toast.makeText(this, "区画: " + currentCellIndex + "（カメラのボタン）", Toast.LENGTH_SHORT).show();
     }
 
@@ -395,12 +429,22 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void setupButtons() {
-        findViewById(R.id.btnDetect).setOnClickListener(v -> {
-            Bitmap bmp = latestBitmap;
-            if (bmp != null) processIncomingBitmap(bmp, true);
-        });
+    /** 撮影画面の右上に今の区画を出す */
+    private void updateCurrentCellText() {
+        if (txtCurrentCell != null) {
+            txtCurrentCell.setText(String.format(Locale.getDefault(), "区画 %d / %d", currentCellIndex, totalCells));
+        }
+    }
 
+    /** 検出箇所に、背景を除いた葉の写真を出す（葉がほとんど写っていなければ空にする）。UI スレッドで呼ぶ */
+    private void showLeafCutout(@Nullable Bitmap cutout) {
+        if (croppedImageView == null) return;
+        if (cutout != null) croppedImageView.setImageBitmap(cutout);
+        else croppedImageView.setImageDrawable(null);
+    }
+
+    // 「画像選択」「検出実行」「判定履歴」「USB入力」ボタンは撮影画面から削除した（2026-12-24）
+    private void setupButtons() {
         findViewById(R.id.btnReport).setOnClickListener(v -> {
             saveManualRecord("Report");
             finishWork();
@@ -409,10 +453,6 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnAbnormal).setOnClickListener(v -> {
             if (abnormalRecording) stopAbnormalRecording();
             else startAbnormalRecording();
-        });
-
-        findViewById(R.id.btnFinish).setOnClickListener(v -> {
-            startActivity(new Intent(this, AbnormalListActivity.class));
         });
 
         findViewById(R.id.btnNextCell).setOnClickListener(v -> goToNextCell());
@@ -510,7 +550,11 @@ public class MainActivity extends AppCompatActivity {
                         InferencePipeline.Result result = pipeline.process(bitmap, cellIndex, false);
                         abnormalSelector.offer(bitmap, cellIndex, result.getLabel(), result.getConfidence(), now);
                         String path = saveAbnormalCandidate(abnormalSelector.pollIfExpired(now));
-                        runOnUiThread(() -> onAbnormalFrameSaved(cellIndex, path, result));
+                        Bitmap cutout = LeafBackgroundRemover.removeBackground(bitmap);
+                        runOnUiThread(() -> {
+                            showLeafCutout(cutout);
+                            onAbnormalFrameSaved(cellIndex, path, result);
+                        });
                         return;
                     }
 
@@ -540,8 +584,11 @@ public class MainActivity extends AppCompatActivity {
                     boolean diseasePending = autoDisease && diseaseSelector.hasCandidate();
                     BestFrameSelector.Candidate savedDiseaseFrame = diseaseFrame;
                     String savedDiseasePath = diseasePath;
+                    // 検出箇所に出す、背景を除いた写真（表示用。判定・保存には使わない）
+                    Bitmap cutout = LeafBackgroundRemover.removeBackground(bitmap);
 
                     runOnUiThread(() -> {
+                        showLeafCutout(cutout);
                         if (result != null) {
                             float threshold = 0.25f;
                             String savedPath = result.getSavedImagePath();
@@ -795,6 +842,7 @@ public class MainActivity extends AppCompatActivity {
         stopAbnormalRecording();
         if (currentCellIndex < totalCells) {
             currentCellIndex++;
+            updateCurrentCellText();
             sendAreaToUsbCamera();
             Toast.makeText(this, "区画: " + currentCellIndex, Toast.LENGTH_SHORT).show();
         } else {
@@ -805,6 +853,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (usbAttachReceiverRegistered) {
+            try {
+                unregisterReceiver(usbAttachReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            usbAttachReceiverRegistered = false;
+        }
         if (usbReceiver != null) usbReceiver.stop();
         if (voiceListener != null) voiceListener.stop();
         cameraExecutor.shutdown();

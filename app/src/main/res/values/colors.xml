@@ -7,4 +7,16 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- アプリ全体の配色（2026-12-24 UI 改善） -->
+    <color name="app_bg">#FFF4F7F2</color>
+    <color name="app_surface">#FFFFFFFF</color>
+    <color name="app_primary">#FF2E7D32</color>
+    <color name="app_primary_dark">#FF1B5E20</color>
+    <color name="app_primary_light">#FFE8F5E9</color>
+    <color name="app_danger">#FFD32F2F</color>
+    <color name="app_text">#FF1F2A1F</color>
+    <color name="app_text_sub">#FF5F6B5F</color>
+    <color name="app_outline">#FFC8D3C5</color>
+    <color name="app_pressed_overlay">#22000000</color>
 </resources>

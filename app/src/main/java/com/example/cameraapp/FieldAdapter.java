@@ -1,6 +1,7 @@
 package com.example.cameraapp;
 
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -88,14 +89,18 @@ public class FieldAdapter extends RecyclerView.Adapter<FieldAdapter.VH> {
             }
 
             // ステータスに基づく背景色設定
+            // 角を丸めたマスにする（色だけを変える）
             FieldStatus status = item.getStatus();
+            int color = Color.parseColor("#E0E4DE"); // 未確認: 薄い灰色
             if (status == FieldStatus.OK || status == FieldStatus.NORMAL) {
-                itemView.setBackgroundColor(Color.parseColor("#A5D6A7")); // 緑
+                color = Color.parseColor("#A5D6A7"); // 緑
             } else if (status == FieldStatus.NG || status == FieldStatus.ABNORMAL) {
-                itemView.setBackgroundColor(Color.parseColor("#EF9A9A")); // 赤
-            } else if (status == FieldStatus.UNKNOWN || status == FieldStatus.UNCHECKED) {
-                itemView.setBackgroundColor(Color.LTGRAY);
+                color = Color.parseColor("#EF9A9A"); // 赤
             }
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(10f * itemView.getResources().getDisplayMetrics().density);
+            bg.setColor(color);
+            itemView.setBackground(bg);
 
             itemView.setOnClickListener(v -> {
                 if (onClick != null) onClick.onItemClick(item);
