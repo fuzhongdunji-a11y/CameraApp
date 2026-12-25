@@ -41,9 +41,10 @@ public final class RecordImages {
         if (!CloudBrowser.isCloudKey(path)) {
             try {
                 Bitmap bitmap = BitmapFactory.decodeFile(path);
-                imageView.setImageBitmap(bitmap);
+                if (bitmap != null) imageView.setImageBitmap(bitmap);
+                else imageView.setImageResource(R.drawable.ic_photo); // ファイルがない
             } catch (Exception e) {
-                imageView.setImageResource(R.drawable.ic_launcher_background);
+                imageView.setImageResource(R.drawable.ic_photo);
             }
             return;
         }
@@ -70,7 +71,7 @@ public final class RecordImages {
             public void onError(Exception e) {
                 imageView.post(() -> {
                     if (path.equals(imageView.getTag(R.id.imageView))) {
-                        imageView.setImageResource(R.drawable.ic_launcher_background);
+                        imageView.setImageResource(R.drawable.ic_photo);
                     }
                 });
             }

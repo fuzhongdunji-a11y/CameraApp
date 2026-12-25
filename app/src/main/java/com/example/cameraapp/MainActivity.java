@@ -44,6 +44,7 @@ import com.example.cameraapp.inference.BestFrameSelector;
 import com.example.cameraapp.inference.InferencePipeline;
 import com.example.cameraapp.inference.LeafBackgroundRemover;
 import com.example.cameraapp.PlantClassifier;
+import com.example.cameraapp.ui.AppUi;
 import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationServices;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -75,6 +76,8 @@ public class MainActivity extends AppCompatActivity {
     // 音声「次へ」で次の区画へ（装着カメラにつないでいれば区画も送る）
     private NextVoiceListener voiceListener;
     private PreviewView previewView;
+    // 判定結果（大きい文字）と、保存の状態・スコアなどの詳細
+    private TextView resultTitle;
     private TextView resultTextView;
     // 検出箇所（背景を除いた葉の写真）と今の区画の表示
     private ImageView croppedImageView;
@@ -133,6 +136,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        AppUi.applySystemBars(this, true);
 
         // --- ★ここから追加：Amplifyの初期化 ---
         if (CloudUploader.ensureInitialized(this)) {
@@ -141,6 +145,7 @@ public class MainActivity extends AppCompatActivity {
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
         previewView = findViewById(R.id.previewView);
+        resultTitle = findViewById(R.id.resultTitle);
         resultTextView = findViewById(R.id.resultTextView);
         croppedImageView = findViewById(R.id.croppedImageView);
         txtCurrentCell = findViewById(R.id.txtCurrentCell);
@@ -458,13 +463,20 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnNextCell).setOnClickListener(v -> goToNextCell());
     }
 
+    /** 記録中はボタンを赤く塗り、押すと止まることを示す */
+    private void setAbnormalButton(boolean recording) {
+        Button b = findViewById(R.id.btnAbnormal);
+        b.setSelected(recording);
+        b.setText(recording ? "記録を停止" : "異常あり");
+    }
+
     private void startAbnormalRecording() {
         abnormalRecording = true;
         abnormalSavedCount = 0;
         // 最初の写真は破棄し、以降は最初のフレームとして保存しない
         discardFirstFrame(currentCellIndex);
         firstFrameSavedCell = currentCellIndex;
-        ((Button) findViewById(R.id.btnAbnormal)).setText("異常記録停止");
+        setAbnormalButton(true);
         Toast.makeText(this, "異常記録を開始しました", Toast.LENGTH_SHORT).show();
     }
 
@@ -476,7 +488,7 @@ public class MainActivity extends AppCompatActivity {
     private void stopAbnormalRecording(@Nullable Runnable onDone) {
         boolean wasRecording = abnormalRecording;
         abnormalRecording = false;
-        if (wasRecording) ((Button) findViewById(R.id.btnAbnormal)).setText("異常あり");
+        if (wasRecording) setAbnormalButton(false);
         flushPendingFrames(() -> {
             if (wasRecording) {
                 Toast.makeText(this, "異常記録を停止しました（" + abnormalSavedCount + "枚保存）", Toast.LENGTH_SHORT).show();
@@ -609,21 +621,22 @@ public class MainActivity extends AppCompatActivity {
 
                             String status;
                             if (savedPath != null) {
-                                status = isFirstFrame && !manual ? "【初回フレーム保存】" : "【保存完了】";
+                                status = isFirstFrame && !manual ? "最初の1枚を保存しました" : "保存しました";
                             } else if (savedDiseasePath != null) {
-                                status = "【保存完了】";
+                                status = "保存しました";
                             } else if (diseasePending) {
-                                status = "【病気検出・保存待ち】";
+                                status = "保存する1枚を選んでいます";
                             } else if (result.getGreenRatio() < threshold) {
-                                status = "【緑不足】";
+                                status = "葉にカメラを近づけてください";
                             } else {
-                                status = "【待機中】";
+                                status = "判定中";
                             }
 
-                            // 精度を上げるため、判定(Confidence)を小数第3位まで表示するように変更
+                            resultTitle.setText(AppUi.resultName(result.getLabel()));
+                            // 判定(Confidence)は小数第3位まで表示する
                             String info = String.format(Locale.getDefault(),
-                                    "%s\n判定: %s (%.3f%%)\n緑比率: %.3f (しきい値: %.2f)",
-                                    status, result.getLabel(), result.getConfidence(), result.getGreenRatio(), threshold);
+                                    "%s\nスコア %.3f%%\n緑比率 %.3f（しきい値 %.2f）",
+                                    status, result.getConfidence(), result.getGreenRatio(), threshold);
                             resultTextView.setText(info);
                         }
                     });
@@ -647,9 +660,10 @@ public class MainActivity extends AppCompatActivity {
             saveResultToMap(cellIndex, "Manual_Capture", path, 100.0f);
         }
         if (result != null) {
+            resultTitle.setText(AppUi.resultName(result.getLabel()));
             resultTextView.setText(String.format(Locale.getDefault(),
-                    "【異常記録中】%d枚保存\n判定: %s (%.3f%%)\n緑比率: %.3f",
-                    abnormalSavedCount, result.getLabel(), result.getConfidence(), result.getGreenRatio()));
+                    "異常を記録中（%d枚保存）\nスコア %.3f%%\n緑比率 %.3f",
+                    abnormalSavedCount, result.getConfidence(), result.getGreenRatio()));
         }
     }
 

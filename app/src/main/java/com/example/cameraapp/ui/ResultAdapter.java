@@ -40,6 +40,7 @@ public class ResultAdapter extends RecyclerView.Adapter<ResultAdapter.ViewHolder
             image = view.findViewById(R.id.imageView);
             plant = view.findViewById(R.id.plantText);
             time = view.findViewById(R.id.timeText);
+            image.setClipToOutline(true);
         }
     }
 
@@ -56,13 +57,13 @@ public class ResultAdapter extends RecyclerView.Adapter<ResultAdapter.ViewHolder
         CellResult record = records.get(position);
 
         // 結果とスコアを表示
-        holder.plant.setText(String.format(Locale.getDefault(), "結果：%s (%.1f%%)", record.getResult(), record.getConfidence()));
+        holder.plant.setText(AppUi.resultName(record.getResult()));
 
         String formattedTime = new SimpleDateFormat(
                 "HH:mm:ss",
                 Locale.getDefault()
         ).format(record.getTimestamp());
-        holder.time.setText(formattedTime);
+        holder.time.setText(String.format(Locale.getDefault(), "%s・スコア %.1f%%", formattedTime, record.getConfidence()));
 
         // 端末内のファイルと S3 の記録（バックナンバー）のどちらの写真も表示する
         RecordImages.load(holder.image, record.getImagePath());

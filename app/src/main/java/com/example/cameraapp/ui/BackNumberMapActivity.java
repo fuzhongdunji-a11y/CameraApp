@@ -40,13 +40,15 @@ public class BackNumberMapActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_back_number_map);
+        AppUi.applySystemBars(this, false);
+        AppUi.setupBackButton(this);
 
         if (BackNumberDay.date == null) {
             finish();
             return;
         }
 
-        ((TextView) findViewById(R.id.titleText)).setText(BackNumberDay.date + " のマップ");
+        ((TextView) findViewById(R.id.titleText)).setText(BackNumberDay.date);
         statusText = findViewById(R.id.statusText);
         recyclerView = findViewById(R.id.recyclerView);
 
@@ -143,6 +145,6 @@ public class BackNumberMapActivity extends AppCompatActivity {
             intent.putExtra(DetailActivity.EXTRA_BACK_NUMBER, true);
             startActivity(intent);
         }));
-        statusText.setText(captures.size() + "件の記録（区画を押すとその日の写真を表示）");
+        statusText.setText(captures.size() + "件の記録。区画を押すと写真を表示します");
     }
 }

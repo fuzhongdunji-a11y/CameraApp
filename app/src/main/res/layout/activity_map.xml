@@ -1,109 +1,120 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 最初の画面。区画の設定・マップ・データを追加（作業開始）をこの画面にまとめた（2026-12-24） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="@color/app_bg"
-    android:padding="@dimen/screen_padding">
+    android:paddingStart="@dimen/screen_padding"
+    android:paddingEnd="@dimen/screen_padding"
+    android:paddingBottom="12dp">
 
     <TextView
         android:id="@+id/titleText"
-        style="@style/AppTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        style="@style/AppLargeTitle"
+        android:layout_marginTop="20dp"
         android:text="圃場マップ"/>
 
-    <!-- 区画の設定（以前は最初の画面・圃場設定画面にあった） -->
+    <!-- 区画の設定。行全体が押せる -->
     <LinearLayout
-        android:id="@+id/cellSettingCard"
+        android:id="@+id/btnFieldSettings"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="@dimen/row_height"
         android:layout_marginTop="12dp"
-        android:background="@drawable/bg_card"
+        android:background="@drawable/row_card"
+        android:clickable="true"
+        android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
-        android:paddingEnd="8dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:paddingEnd="12dp">
 
-        <LinearLayout
+        <TextView
+            style="@style/AppBody"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:text="区画"/>
 
-            <TextView
-                style="@style/AppSectionLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="区画"/>
+        <TextView
+            android:id="@+id/txtCellSetting"
+            style="@style/AppBody"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:text="3行 × 5列"
+            android:textColor="@color/app_text_sub"/>
 
-            <TextView
-                android:id="@+id/txtCellSetting"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="3行 × 5列（15区画）"
-                android:textColor="@color/app_text"
-                android:textSize="18sp"
-                android:textStyle="bold"/>
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/btnFieldSettings"
-            style="@style/AppButton.Secondary"
-            android:layout_width="120dp"
-            android:text="区画を変更"/>
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_chevron"/>
     </LinearLayout>
 
-    <!-- マップ -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerView"
+    <!-- マップ。マスの高さは、この枠の高さに合わせて決める -->
+    <FrameLayout
+        android:id="@+id/mapArea"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="12dp"
-        android:padding="6dp"
-        android:clipToPadding="false"
-        android:background="@drawable/bg_card"/>
+        android:layout_marginTop="16dp"
+        android:layout_weight="1">
 
-    <!-- マップのすぐ下から作業（撮影）を始める -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:padding="7dp"/>
+    </FrameLayout>
+
+    <TextView
+        style="@style/AppCaption"
+        android:layout_marginTop="8dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:text="数字は平均スコアです。区画を押すと写真を開きます。"/>
+
+    <!-- マップのすぐ下から撮影を始める -->
     <Button
         android:id="@+id/btnAddData"
         style="@style/AppButton.Primary"
         android:layout_width="match_parent"
-        android:layout_marginTop="12dp"
-        android:text="＋ データを追加（撮影開始）"/>
+        android:layout_marginTop="16dp"
+        android:text="データを追加"/>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/btn_gap"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/btnCloudUpload"
-            style="@style/AppButton.Secondary"
+            style="@style/AppTile"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:text="クラウド保存"/>
+            android:drawableTop="@drawable/ic_cloud"
+            android:text="クラウドに保存"/>
 
         <Button
             android:id="@+id/btnBackNumber"
-            style="@style/AppButton.Secondary"
+            style="@style/AppTile"
             android:layout_width="0dp"
-            android:layout_weight="1"
             android:layout_marginStart="@dimen/btn_gap"
+            android:layout_weight="1"
+            android:drawableTop="@drawable/ic_calendar"
             android:text="バックナンバー"/>
 
         <Button
             android:id="@+id/btnOfflineImport"
-            style="@style/AppButton.Secondary"
+            style="@style/AppTile"
             android:layout_width="0dp"
-            android:layout_weight="1"
             android:layout_marginStart="@dimen/btn_gap"
-            android:text="一括取込"/>
+            android:layout_weight="1"
+            android:drawableTop="@drawable/ic_folder"
+            android:text="写真を取り込む"/>
     </LinearLayout>
-
 </LinearLayout>

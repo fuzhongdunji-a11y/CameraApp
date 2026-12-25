@@ -53,4 +53,19 @@ public class LeafBackgroundRemoverTest {
         int[] box = LeafBackgroundRemover.maskAndFindBox(px, w, h);
         assertArrayEquals(new int[]{30, 30, 70, 70}, box);
     }
+
+    @Test
+    public void brownSpotInsideLeafIsKept_andSeparateGreenIsRemoved() {
+        int w = 60, h = 60;
+        int[] px = new int[w * h];
+        for (int i = 0; i < px.length; i++) px[i] = SOIL;
+        for (int y = 10; y < 40; y++) for (int x = 10; x < 40; x++) px[y * w + x] = LEAF;
+        for (int y = 20; y < 26; y++) for (int x = 20; x < 26; x++) px[y * w + x] = SOIL; // 葉の中の病斑
+        for (int y = 50; y < 56; y++) for (int x = 50; x < 56; x++) px[y * w + x] = LEAF; // 離れた緑
+
+        int[] box = LeafBackgroundRemover.maskAndFindBox(px, w, h);
+        assertArrayEquals(new int[]{10, 10, 40, 40}, box);
+        assertEquals(SOIL, px[22 * w + 22]);
+        assertEquals(0, px[52 * w + 52]);
+    }
 }

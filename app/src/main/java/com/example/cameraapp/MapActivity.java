@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.cameraapp.cloud.CloudUploader;
 import com.example.cameraapp.data.CellResult;
 import com.example.cameraapp.data.ResultRepository;
+import com.example.cameraapp.ui.AppUi;
 import com.example.cameraapp.ui.BackNumberActivity;
 import com.example.cameraapp.ui.DetailActivity;
 
@@ -31,7 +32,7 @@ import com.example.cameraapp.model.AbnormalRepository;
 public class MapActivity extends AppCompatActivity {
 
     private RecyclerView recyclerView;
-    private Button btnFieldSettings;
+    private View btnFieldSettings;
     private Button btnOfflineImport;
     private Button btnCloudUpload;
     private boolean isUploading = false;
@@ -45,11 +46,16 @@ public class MapActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_map);
+        AppUi.applySystemBars(this, false);
 
         // この画面がアプリの最初の画面。起動時に保存された解析結果を読み込む（以前は StartActivity で行っていた）
         ResultRepository.INSTANCE.loadAll(getSharedPreferences("cell_results", MODE_PRIVATE));
 
         recyclerView = findViewById(R.id.recyclerView);
+        // 枠の高さが決まったとき・変わったときに、マスの高さを合わせる
+        findViewById(R.id.mapArea).addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot) v.post(this::fitCellHeight);
+        });
         btnFieldSettings = findViewById(R.id.btnFieldSettings);
         btnOfflineImport = findViewById(R.id.btnOfflineImport);
 
@@ -189,7 +195,7 @@ public class MapActivity extends AppCompatActivity {
         cols = settingPrefs.getInt("cols", 5);
         Log.d("MapActivity", "Config: rows=" + rows + ", cols=" + cols);
         if (txtCellSetting != null) {
-            txtCellSetting.setText(String.format(Locale.getDefault(), "%d行 × %d列（%d区画）", rows, cols, rows * cols));
+            txtCellSetting.setText(String.format(Locale.getDefault(), "%d行 × %d列", rows, cols));
         }
 
         // 判定結果を読み込む
@@ -201,6 +207,21 @@ public class MapActivity extends AppCompatActivity {
         Log.d("MapActivity", "Results loaded. Abnormal Count: " + AbnormalRepository.INSTANCE.getAll().size());
 
         setupRecyclerView();
+    }
+
+    /** 行数が少ないときはマスを高くしてマップの枠に合わせる（多いときは最小の高さにしてスクロールする） */
+    private void fitCellHeight() {
+        RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
+        int areaHeight = findViewById(R.id.mapArea).getHeight();
+        if (!(adapter instanceof FieldAdapter) || areaHeight == 0) return;
+        float dp = getResources().getDisplayMetrics().density;
+        // 文字を大きくしている端末では、最小の高さも合わせて大きくする
+        float fontScale = Math.max(1f, getResources().getConfiguration().fontScale);
+        int space = areaHeight - recyclerView.getPaddingTop() - recyclerView.getPaddingBottom();
+        int height = space / Math.max(1, rows) - Math.round(2 * FieldAdapter.CELL_MARGIN_DP * dp) - 1;
+        int min = Math.round(72 * dp * fontScale);
+        int max = Math.max(min, Math.round(132 * dp));
+        ((FieldAdapter) adapter).setCellHeight(Math.max(min, Math.min(height, max)));
     }
 
     private void setupRecyclerView() {
@@ -217,10 +238,12 @@ public class MapActivity extends AppCompatActivity {
         }
 
         Log.d("MapActivity", "Setting adapter with " + cells.size() + " cells (1-based)");
-        recyclerView.setAdapter(new FieldAdapter(cells, cell -> {
+        FieldAdapter adapter = new FieldAdapter(cells, cell -> {
             Intent intent = new Intent(this, DetailActivity.class);
             intent.putExtra("cell_id", cell.getIndex());
             startActivity(intent);
-        }));
+        });
+        recyclerView.setAdapter(adapter);
+        fitCellHeight();
     }
 }

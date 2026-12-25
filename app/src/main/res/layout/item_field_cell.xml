@@ -1,34 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- マップの1マス。背景の色と文字は FieldAdapter で状態に合わせて変える -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/cellRoot"
     android:layout_width="match_parent"
-    android:layout_height="80dp"
+    android:layout_height="84dp"
     android:layout_margin="3dp"
-    android:background="@drawable/bg_crop">
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/txtCellIndex"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:maxLines="1"
         android:text="1"
-        android:textColor="@android:color/black"
-        android:textSize="18sp"
-        android:textStyle="bold"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:textColor="@color/app_text_sub"
+        android:textSize="12sp"/>
 
     <TextView
-        android:id="@+id/txtPlantType"
+        android:id="@+id/txtScore"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/app_text"
+        android:textSize="17sp"
+        app:autoSizeMaxTextSize="17sp"
+        app:autoSizeMinTextSize="9sp"
+        app:autoSizeTextType="uniform"/>
+
+    <TextView
+        android:id="@+id/txtStatus"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="ピーマン"
-        android:textColor="@android:color/black"
-        android:textSize="10sp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+        android:maxLines="1"
+        android:textColor="@color/app_text_sub"
+        android:textSize="11sp"/>
+</LinearLayout>

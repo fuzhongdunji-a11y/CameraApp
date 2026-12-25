@@ -1,4 +1,26 @@
 <resources>
-    <style name="Theme.CameraApp" parent="Theme.AppCompat.Light.DarkActionBar">
+    <style name="Theme.CameraApp" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">@color/app_tint</item>
+        <item name="colorPrimaryDark">@color/app_bg</item>
+        <item name="colorAccent">@color/app_tint</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:statusBarColor">@color/app_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="alertDialogTheme">@style/AppDialog</item>
+        <item name="android:alertDialogTheme">@style/AppDialog</item>
+    </style>
+
+    <!-- 撮影画面は黒 -->
+    <style name="Theme.CameraApp.Camera">
+        <item name="colorPrimaryDark">@color/black</item>
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:statusBarColor">@color/black</item>
+        <item name="android:navigationBarColor">@color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="AppDialog" parent="Theme.AppCompat.Light.Dialog.Alert">
+        <item name="colorAccent">@color/app_tint</item>
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
     </style>
 </resources>

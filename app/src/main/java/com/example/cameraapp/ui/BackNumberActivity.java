@@ -38,7 +38,7 @@ public class BackNumberActivity extends AppCompatActivity {
     private static final int CAT_ABNORMAL = 2;
     private static final String[] CAT_NAMES = {"正常", "病気", "異常あり"};
     private static final int[] CAT_COLORS = {
-            Color.parseColor("#2A78D6"), Color.parseColor("#EB6834"), Color.parseColor("#4A3AA7")};
+            Color.parseColor("#34C759"), Color.parseColor("#FF3B30"), Color.parseColor("#FF9500")};
 
     private TextView statusText;
     private TextView chartTitle;
@@ -58,6 +58,8 @@ public class BackNumberActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_back_number);
+        AppUi.applySystemBars(this, false);
+        AppUi.setupBackButton(this);
 
         statusText = findViewById(R.id.statusText);
         btnReload = findViewById(R.id.btnReload);
@@ -204,8 +206,8 @@ public class BackNumberActivity extends AppCompatActivity {
             total++;
         }
 
-        String title = CAT_NAMES[selectedCategory] + "の件数（合計 " + total + "件）";
-        if (unknown > 0) title += "　撮影日不明 " + unknown + "件は除く";
+        String title = CAT_NAMES[selectedCategory] + " " + total + "件";
+        if (unknown > 0) title += "（撮影日不明の" + unknown + "件を除く）";
         chartTitle.setText(title);
         List<String> labels = new ArrayList<>();
         List<Integer> values = new ArrayList<>();

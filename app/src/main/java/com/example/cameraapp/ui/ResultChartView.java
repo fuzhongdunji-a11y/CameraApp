@@ -21,12 +21,12 @@ import java.util.List;
  */
 public class ResultChartView extends View {
 
-    private static final int TEXT_PRIMARY = Color.parseColor("#0B0B0B");
-    private static final int TEXT_SECONDARY = Color.parseColor("#52514E");
-    private static final int GRID = Color.parseColor("#E4E3DF");
-    private static final int AXIS = Color.parseColor("#B5B4AE");
+    private static final int TEXT_PRIMARY = Color.parseColor("#1D1D1F");
+    private static final int TEXT_SECONDARY = Color.parseColor("#6E6E73");
+    private static final int GRID = Color.parseColor("#EBEBEF");
+    private static final int AXIS = Color.parseColor("#C7C7CC");
     // 画面の背景色（点の縁取りに使い、線と点を見分けやすくする）
-    private static final int SURFACE = Color.parseColor("#FCFCFB");
+    private static final int SURFACE = Color.parseColor("#FFFFFF");
 
     private final List<String> labels = new ArrayList<>();
     private final List<Integer> values = new ArrayList<>();
@@ -57,7 +57,7 @@ public class ResultChartView extends View {
         super(context, attrs);
         dp = getResources().getDisplayMetrics().density;
         linePaint.setStyle(Paint.Style.STROKE);
-        linePaint.setStrokeWidth(2 * dp);
+        linePaint.setStrokeWidth(2.5f * dp);
         linePaint.setStrokeJoin(Paint.Join.ROUND);
         linePaint.setStrokeCap(Paint.Cap.ROUND);
         ringPaint.setColor(SURFACE);
@@ -176,7 +176,7 @@ public class ResultChartView extends View {
             float tw = textPaint.measureText(tip) + 12 * dp;
             float left = Math.max(plotLeft, Math.min(xs[selected] - tw / 2, plotRight - tw));
             rect.set(left, getPaddingTop(), left + tw, getPaddingTop() + textH + 8 * dp);
-            canvas.drawRoundRect(rect, 4 * dp, 4 * dp, tipPaint);
+            canvas.drawRoundRect(rect, 6 * dp, 6 * dp, tipPaint);
             textPaint.setColor(Color.WHITE);
             canvas.drawText(tip, rect.centerX(), rect.bottom - 4 * dp - textH * 0.15f, textPaint);
         }

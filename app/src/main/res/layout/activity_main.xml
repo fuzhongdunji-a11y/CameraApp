@@ -1,165 +1,172 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 撮影画面（2026-12-24 UI 改善: ボタンを減らし、検出箇所は背景を除いた写真を出す） -->
+<!-- 撮影画面。映像を大きく見せ、結果は映像の上に重ねる -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@color/app_bg"
-    android:padding="12dp">
+    android:background="@color/black"
+    android:orientation="vertical">
 
-    <!-- カメラ映像（USB の装着カメラがつながっているときはその画像） -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="#000000">
+        android:layout_weight="1">
 
         <androidx.camera.view.PreviewView
             android:id="@+id/previewView"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="#000000" />
+            android:layout_height="match_parent"/>
 
-        <!-- USB（装着カメラ）から受け取った画像を表示する。USB 入力中はカメラのプレビューの代わりに表示 -->
+        <!-- USB（装着カメラ）から受け取った画像。USB 入力中はスマホの映像の代わりに出す -->
         <ImageView
             android:id="@+id/usbPreviewView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#000000"
+            android:background="@color/black"
+            android:contentDescription="装着カメラの映像"
             android:scaleType="fitCenter"
             android:visibility="gone"/>
 
-        <!-- 今の区画 -->
-        <TextView
-            android:id="@+id/txtCurrentCell"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="8dp"
-            android:background="@drawable/bg_status_chip"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:text="区画 1 / 15"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            android:textStyle="bold"/>
-
-        <!-- USB の受信状態（装着カメラがつながっているときだけ表示） -->
-        <TextView
-            android:id="@+id/usbStatusText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom|start"
-            android:layout_margin="8dp"
-            android:maxWidth="280dp"
-            android:background="@drawable/bg_status_chip"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:text="USB入力: OFF"
-            android:textColor="@color/white"
-            android:textSize="12sp"
-            android:visibility="gone"/>
-    </FrameLayout>
-
-    <!-- 判定結果と、検出箇所（背景を除いた写真） -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:background="@drawable/bg_card"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="10dp">
-
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_margin="12dp"
             android:gravity="center_horizontal"
             android:orientation="vertical">
 
+            <!-- 今の区画 -->
+            <TextView
+                android:id="@+id/txtCurrentCell"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_overlay_pill"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="区画 1 / 15"
+                android:textColor="@color/white"
+                android:textSize="15sp"/>
+
+            <!-- USB の受信状態（つながっているときだけ） -->
+            <TextView
+                android:id="@+id/usbStatusText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_overlay"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textColor="@color/white"
+                android:textSize="12sp"
+                android:visibility="gone"/>
+        </LinearLayout>
+
+        <!-- 検出箇所（背景を除いた写真）と判定結果 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_margin="12dp"
+            android:background="@drawable/bg_overlay"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
             <ImageView
                 android:id="@+id/croppedImageView"
-                android:layout_width="110dp"
-                android:layout_height="110dp"
-                android:background="@drawable/bg_crop"
+                android:layout_width="96dp"
+                android:layout_height="96dp"
                 android:contentDescription="検出箇所（背景を除いた写真）"
                 android:scaleType="fitCenter"/>
 
-            <TextView
-                style="@style/AppSectionLabel"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="検出箇所"/>
+                android:layout_marginStart="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/resultTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="待機中"
+                    android:textColor="@color/white"
+                    android:textSize="22sp"
+                    android:textStyle="bold"/>
+
+                <TextView
+                    android:id="@+id/resultTextView"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="葉にカメラを向けてください"
+                    android:textColor="#D9FFFFFF"
+                    android:textSize="13sp"/>
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- ボタンはすべて同じ大きさ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnAbnormal"
+                style="@style/AppButton.CameraDanger"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="異常あり"/>
+
+            <Button
+                android:id="@+id/btnNextCell"
+                style="@style/AppButton.Primary"
+                android:layout_width="0dp"
+                android:layout_marginStart="@dimen/btn_gap"
+                android:layout_weight="1"
+                android:text="次の区画へ"/>
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/resultTextView"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="12dp"
-            android:text="判定結果: 待機中"
-            android:textColor="@color/app_text"
-            android:textSize="15sp"/>
+            android:layout_marginTop="@dimen/btn_gap"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnVoice"
+                style="@style/AppButton.Camera"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="音声開始"/>
+
+            <Button
+                android:id="@+id/btnReport"
+                style="@style/AppButton.Camera"
+                android:layout_width="0dp"
+                android:layout_marginStart="@dimen/btn_gap"
+                android:layout_weight="1"
+                android:text="報告して戻る"/>
+        </LinearLayout>
+
+        <!-- 装着カメラの SD の控えの取り込み（USB でつながっているときだけ） -->
+        <Button
+            android:id="@+id/btnPiFetch"
+            style="@style/AppButton.Camera"
+            android:layout_width="match_parent"
+            android:layout_marginTop="@dimen/btn_gap"
+            android:text="Pi写真取込"
+            android:visibility="gone"/>
     </LinearLayout>
-
-    <!-- ボタン（すべて同じ高さ・同じ幅） -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btnNextCell"
-            style="@style/AppButton.Primary"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:text="次の区画へ"/>
-
-        <Button
-            android:id="@+id/btnAbnormal"
-            style="@style/AppButton.Danger"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_marginStart="@dimen/btn_gap"
-            android:text="異常あり"/>
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/btn_gap"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btnVoice"
-            style="@style/AppButton.Secondary"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:text="音声開始"/>
-
-        <Button
-            android:id="@+id/btnReport"
-            style="@style/AppButton.Secondary"
-            android:layout_width="0dp"
-            android:layout_weight="1"
-            android:layout_marginStart="@dimen/btn_gap"
-            android:text="報告して戻る"/>
-    </LinearLayout>
-
-    <!-- 装着カメラの SD の控えの取り込み（USB でつながっているときだけ表示） -->
-    <Button
-        android:id="@+id/btnPiFetch"
-        style="@style/AppButton.Secondary"
-        android:layout_width="match_parent"
-        android:layout_marginTop="@dimen/btn_gap"
-        android:text="Pi写真取込"
-        android:visibility="gone"/>
-
 </LinearLayout>

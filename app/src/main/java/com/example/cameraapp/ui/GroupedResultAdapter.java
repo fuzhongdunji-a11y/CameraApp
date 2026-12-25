@@ -37,6 +37,8 @@ public class GroupedResultAdapter extends RecyclerView.Adapter<GroupedResultAdap
             image = view.findViewById(R.id.imageView);
             avgText = view.findViewById(R.id.plantText);
             dateText = view.findViewById(R.id.timeText);
+            view.findViewById(R.id.imgChevron).setVisibility(View.VISIBLE);
+            image.setClipToOutline(true);
         }
     }
 
@@ -52,8 +54,8 @@ public class GroupedResultAdapter extends RecyclerView.Adapter<GroupedResultAdap
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         DetailActivity.DateSummary summary = summaries.get(position);
 
-        holder.avgText.setText(String.format(Locale.getDefault(), "平均スコア: %.1f%%", summary.averageConfidence));
-        holder.dateText.setText("-" + summary.date + "- (詳細を表示)");
+        holder.avgText.setText(String.format(Locale.getDefault(), "%s", summary.date));
+        holder.dateText.setText(String.format(Locale.getDefault(), "写真%d枚・平均スコア %.1f%%", summary.count, summary.averageConfidence));
 
         // 端末内のファイルと S3 の記録（バックナンバー）のどちらの写真も表示する
         RecordImages.load(holder.image, summary.imagePath);

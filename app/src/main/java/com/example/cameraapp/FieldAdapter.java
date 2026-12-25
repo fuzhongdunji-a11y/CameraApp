@@ -1,6 +1,6 @@
 package com.example.cameraapp;
 
-import android.graphics.Color;
+import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.cameraapp.data.ResultRepository;
@@ -20,6 +21,11 @@ public class FieldAdapter extends RecyclerView.Adapter<FieldAdapter.VH> {
     public interface OnItemClickListener {
         void onItemClick(FieldCell item);
     }
+
+    /** item_field_cell.xml のマスの余白 */
+    public static final int CELL_MARGIN_DP = 3;
+
+    private int cellHeightPx = 0; // 0 ならレイアウトの高さのまま
 
     private final List<FieldCell> items;
     private final OnItemClickListener onClick;
@@ -36,6 +42,13 @@ public class FieldAdapter extends RecyclerView.Adapter<FieldAdapter.VH> {
         this.onClick = onClick;
     }
 
+    /** マスの高さ（px）をそろえて変える */
+    public void setCellHeight(int px) {
+        if (px == cellHeightPx) return;
+        cellHeightPx = px;
+        notifyDataSetChanged();
+    }
+
     @NonNull
     @Override
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -46,6 +59,10 @@ public class FieldAdapter extends RecyclerView.Adapter<FieldAdapter.VH> {
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
         FieldCell item = items.get(position);
+        if (cellHeightPx > 0 && holder.itemView.getLayoutParams().height != cellHeightPx) {
+            holder.itemView.getLayoutParams().height = cellHeightPx;
+            holder.itemView.requestLayout();
+        }
         holder.bind(item, repository, onClick);
     }
 
@@ -56,51 +73,43 @@ public class FieldAdapter extends RecyclerView.Adapter<FieldAdapter.VH> {
 
     public static class VH extends RecyclerView.ViewHolder {
         private final TextView txtCellIndex;
-        private final TextView txtPlantType;
-        private final TextView txtStatus; // 平均健康度表示用
+        private final TextView txtScore;
+        private final TextView txtStatus;
 
         public VH(@NonNull View itemView) {
             super(itemView);
             txtCellIndex = itemView.findViewById(R.id.txtCellIndex);
-            txtPlantType = itemView.findViewById(R.id.txtPlantType);
-            // item_field_cell.xml に TextView があると仮定。なければ追加が必要。
-            txtStatus = itemView.findViewById(R.id.txtStatus); 
+            txtScore = itemView.findViewById(R.id.txtScore);
+            txtStatus = itemView.findViewById(R.id.txtStatus);
         }
 
         public void bind(final FieldCell item, final ResultRepository repository, final OnItemClickListener onClick) {
             int cellId = item.getIndex();
-            if (txtCellIndex != null) {
-                txtCellIndex.setText(String.valueOf(cellId));
-            }
-            
-            // 平均健康度とサマリーを取得して表示
-            float avg = repository.getAverageScore(cellId);
-            String summary = repository.getBracketSummary(cellId);
-            
-            if (txtPlantType != null) {
-                // 植物名と一緒に平均を表示
-                txtPlantType.setText(String.format(Locale.getDefault(), "%s\n平均:%.1f%%", item.getPlantType(), avg));
-            }
-
-            if (txtStatus != null) {
-                // 集計サマリーを表示
-                txtStatus.setText(summary);
-                txtStatus.setTextSize(10f); // 小さめに表示
-            }
-
-            // ステータスに基づく背景色設定
-            // 角を丸めたマスにする（色だけを変える）
             FieldStatus status = item.getStatus();
-            int color = Color.parseColor("#E0E4DE"); // 未確認: 薄い灰色
-            if (status == FieldStatus.OK || status == FieldStatus.NORMAL) {
-                color = Color.parseColor("#A5D6A7"); // 緑
-            } else if (status == FieldStatus.NG || status == FieldStatus.ABNORMAL) {
-                color = Color.parseColor("#EF9A9A"); // 赤
-            }
+            boolean ok = status == FieldStatus.OK || status == FieldStatus.NORMAL;
+            boolean ng = status == FieldStatus.NG || status == FieldStatus.ABNORMAL;
+
+            // 色だけに頼らず、状態を文字でも出す
+            String statusName = ok ? "正常" : ng ? "異常" : "未撮影";
+            String score = ok || ng
+                    ? String.format(Locale.getDefault(), "%.0f%%", repository.getAverageScore(cellId)) : "";
+            txtCellIndex.setText(String.valueOf(cellId));
+            txtScore.setText(score);
+            txtStatus.setText(statusName);
+
+            Context context = itemView.getContext();
+            int text = ContextCompat.getColor(context,
+                    ok ? R.color.status_ok_text : ng ? R.color.status_ng_text : R.color.app_text_sub);
+            txtCellIndex.setTextColor(text);
+            txtScore.setTextColor(text);
+            txtStatus.setTextColor(text);
+
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(10f * itemView.getResources().getDisplayMetrics().density);
-            bg.setColor(color);
+            bg.setCornerRadius(9f * itemView.getResources().getDisplayMetrics().density);
+            bg.setColor(ContextCompat.getColor(context,
+                    ok ? R.color.status_ok_bg : ng ? R.color.status_ng_bg : R.color.status_none_bg));
             itemView.setBackground(bg);
+            itemView.setContentDescription("区画" + cellId + " " + statusName + (score.isEmpty() ? "" : " 平均" + score));
 
             itemView.setOnClickListener(v -> {
                 if (onClick != null) onClick.onItemClick(item);

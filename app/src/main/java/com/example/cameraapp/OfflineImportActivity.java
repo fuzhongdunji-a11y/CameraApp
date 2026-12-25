@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ProgressBar;
@@ -24,6 +25,7 @@ import androidx.documentfile.provider.DocumentFile;
 import com.example.cameraapp.data.CellResult;
 import com.example.cameraapp.data.ResultRepository;
 import com.example.cameraapp.inference.InferencePipeline;
+import com.example.cameraapp.ui.AppUi;
 
 import java.io.InputStream;
 import java.util.Arrays;
@@ -69,6 +71,8 @@ public class OfflineImportActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_offline_import);
+        AppUi.applySystemBars(this, false);
+        AppUi.setupBackButton(this);
 
         txtStatus = findViewById(R.id.txtStatus);
         txtProgress = findViewById(R.id.txtProgress);
@@ -111,7 +115,9 @@ public class OfflineImportActivity extends AppCompatActivity {
 
         btnSelectFolder.setEnabled(false);
         progressBar.setProgress(0);
-        txtStatus.setText("インポート中...");
+        txtProgress.setText("0%");
+        txtStatus.setText("解析しています");
+        findViewById(R.id.progressArea).setVisibility(View.VISIBLE);
 
         DocumentFile dir = DocumentFile.fromTreeUri(this, folderUri);
         if (dir == null) return;
@@ -132,6 +138,7 @@ public class OfflineImportActivity extends AppCompatActivity {
         if (csvFile == null) {
             Toast.makeText(this, "CSVが見つかりません", Toast.LENGTH_SHORT).show();
             btnSelectFolder.setEnabled(true);
+            findViewById(R.id.progressArea).setVisibility(View.GONE);
             return;
         }
 

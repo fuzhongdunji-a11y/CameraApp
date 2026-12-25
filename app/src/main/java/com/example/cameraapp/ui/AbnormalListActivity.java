@@ -27,6 +27,7 @@ public class AbnormalListActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_abnormal_list);
+        AppUi.applySystemBars(this, false);
 
         listView = findViewById(R.id.listView);
         txtPath = findViewById(R.id.txtPath);

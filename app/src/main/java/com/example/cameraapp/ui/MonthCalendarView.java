@@ -4,14 +4,20 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+
+import com.example.cameraapp.R;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
@@ -35,13 +41,8 @@ public class MonthCalendarView extends LinearLayout {
         public boolean problem;
     }
 
-    // マップの区画と同じ色
-    private static final int COLOR_OK = Color.parseColor("#A5D6A7");
-    private static final int COLOR_NG = Color.parseColor("#EF9A9A");
-    private static final int COLOR_TEXT = Color.parseColor("#0B0B0B");
-    private static final int COLOR_MUTED = Color.parseColor("#52514E");
-    private static final int COLOR_SUNDAY = Color.parseColor("#C62828");
-    private static final int COLOR_SATURDAY = Color.parseColor("#1565C0");
+    // 記録のある日はマップの区画と同じ色
+    private final int colorOk, colorOkText, colorNg, colorNgText, colorText, colorMuted, colorTint;
     private static final String[] WEEKDAYS = {"日", "月", "火", "水", "木", "金", "土"};
 
     private final SimpleDateFormat dayKey = new SimpleDateFormat("yyyy_MM_dd", Locale.getDefault());
@@ -61,25 +62,31 @@ public class MonthCalendarView extends LinearLayout {
         setOrientation(VERTICAL);
         dp = getResources().getDisplayMetrics().density;
         month.set(Calendar.DAY_OF_MONTH, 1);
+        colorOk = ContextCompat.getColor(context, R.color.status_ok_bg);
+        colorOkText = ContextCompat.getColor(context, R.color.status_ok_text);
+        colorNg = ContextCompat.getColor(context, R.color.status_ng_bg);
+        colorNgText = ContextCompat.getColor(context, R.color.status_ng_text);
+        colorText = ContextCompat.getColor(context, R.color.app_text);
+        colorMuted = ContextCompat.getColor(context, R.color.app_text_sub);
+        colorTint = ContextCompat.getColor(context, R.color.app_tint);
 
         // 見出し（前の月・年月・次の月）
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        Button prev = new Button(context);
-        prev.setText("＜");
+        ImageButton prev = navButton(R.drawable.ic_back, "前の月");
         prev.setOnClickListener(v -> moveMonth(-1));
-        Button next = new Button(context);
-        next.setText("＞");
+        ImageButton next = navButton(R.drawable.ic_forward, "次の月");
         next.setOnClickListener(v -> moveMonth(1));
         monthTitle = new TextView(context);
         monthTitle.setGravity(Gravity.CENTER);
-        monthTitle.setTextSize(16);
-        monthTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        monthTitle.setTextColor(COLOR_TEXT);
-        header.addView(prev, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        monthTitle.setTextSize(17);
+        monthTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        monthTitle.setTextColor(colorText);
+        int navSize = (int) (44 * dp);
+        header.addView(prev, new LayoutParams(navSize, navSize));
         header.addView(monthTitle, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        header.addView(next, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        header.addView(next, new LayoutParams(navSize, navSize));
         addView(header, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 曜日
@@ -89,19 +96,19 @@ public class MonthCalendarView extends LinearLayout {
             tv.setText(WEEKDAYS[i]);
             tv.setGravity(Gravity.CENTER);
             tv.setTextSize(12);
-            tv.setTextColor(i == 0 ? COLOR_SUNDAY : i == 6 ? COLOR_SATURDAY : COLOR_MUTED);
+            tv.setTextColor(colorMuted);
             weekRow.addView(tv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
         addView(weekRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 日付（6週 x 7日）。残りの高さを6週で等分する
-        int margin = (int) (1 * dp);
+        int margin = (int) (1.5f * dp);
         for (int w = 0; w < 6; w++) {
             LinearLayout row = new LinearLayout(context);
             for (int d = 0; d < 7; d++) {
                 TextView tv = new TextView(context);
                 tv.setGravity(Gravity.CENTER);
-                tv.setTextSize(13);
+                tv.setTextSize(16);
                 tv.setIncludeFontPadding(false);
                 LayoutParams lp = new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
                 lp.setMargins(margin, margin, margin, margin);
@@ -134,6 +141,23 @@ public class MonthCalendarView extends LinearLayout {
         render();
     }
 
+    private ImageButton navButton(int icon, String description) {
+        ImageButton b = new ImageButton(getContext());
+        b.setImageResource(icon);
+        b.setBackground(null);
+        b.setContentDescription(description);
+        return b;
+    }
+
+    /** 日付。記録のある日は下に小さく件数を付ける */
+    private static CharSequence dayText(int day, @Nullable DayMark mark) {
+        if (mark == null) return String.valueOf(day);
+        String d = String.valueOf(day);
+        SpannableString s = new SpannableString(d + "\n" + mark.count + "件");
+        s.setSpan(new RelativeSizeSpan(0.65f), d.length(), s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
+    }
+
     private void render() {
         monthTitle.setText(new SimpleDateFormat("yyyy年M月", Locale.getDefault()).format(month.getTime()));
 
@@ -155,17 +179,16 @@ public class MonthCalendarView extends LinearLayout {
             cal.set(Calendar.DAY_OF_MONTH, day);
             String key = dayKey.format(cal.getTime());
             DayMark mark = marks.get(key);
-            int weekday = i % 7;
 
-            tv.setText(mark != null ? day + "\n" + mark.count + "件" : String.valueOf(day));
-            tv.setTextColor(weekday == 0 ? COLOR_SUNDAY : weekday == 6 ? COLOR_SATURDAY : COLOR_TEXT);
-            tv.setTypeface(key.equals(today) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            boolean isToday = key.equals(today);
+            tv.setText(dayText(day, mark));
+            tv.setTextColor(mark != null ? (mark.problem ? colorNgText : colorOkText) : isToday ? colorTint : colorText);
+            tv.setTypeface(isToday ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
 
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(4 * dp);
-            if (mark != null) bg.setColor(mark.problem ? COLOR_NG : COLOR_OK);
+            bg.setCornerRadius(8 * dp);
+            if (mark != null) bg.setColor(mark.problem ? colorNg : colorOk);
             else bg.setColor(Color.TRANSPARENT);
-            if (key.equals(today)) bg.setStroke((int) (1.5f * dp), COLOR_MUTED);
             tv.setBackground(bg);
             tv.setOnClickListener(v -> {
                 if (listener != null) listener.onDateClick(key);
