@@ -1,10 +1,9 @@
 package com.example.cameraapp.ui;
 
 import android.os.Bundle;
-import android.view.View;
-import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -41,6 +40,7 @@ public class DetailActivity extends AppCompatActivity {
 
     private RecyclerView recyclerView;
     private TextView txtCellInfo;
+    private TextView txtCellSub;
     private int cellId;
     private List<CellResult> allRecords;
     private boolean backNumber;
@@ -50,6 +50,8 @@ public class DetailActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_detail);
+        AppUi.applySystemBars(this, false);
+        AppUi.setupBackButton(this);
 
         cellId = getIntent().getIntExtra("cell_id", -1);
         if (cellId == -1) {
@@ -67,11 +69,12 @@ public class DetailActivity extends AppCompatActivity {
         }
 
         txtCellInfo = findViewById(R.id.txtCellInfo);
-        ImageView imgPreview = findViewById(R.id.imgPreview);
+        txtCellSub = findViewById(R.id.txtCellSub);
         recyclerView = findViewById(R.id.detailRecyclerView);
 
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
-        imgPreview.setVisibility(View.GONE);
+        AppUi.setupGroupedList(recyclerView, 84);
+        getOnBackPressedDispatcher().addCallback(this, backToDates);
 
         if (backNumber) {
             // バックナンバーでは選んだ日の記録しかないため、その日の写真をすぐに表示する
@@ -83,7 +86,8 @@ public class DetailActivity extends AppCompatActivity {
     }
 
     private void showDateSummary() {
-        txtCellInfo.setText("区画 " + cellId + " (日付一覧)");
+        backToDates.setEnabled(false);
+        txtCellInfo.setText("区画 " + cellId);
         allRecords = repository.getRecordsForCell(cellId);
         
         Map<String, DateSummary> groupedMap = new LinkedHashMap<>();
@@ -110,14 +114,14 @@ public class DetailActivity extends AppCompatActivity {
             summaries.add(s);
         }
 
+        txtCellSub.setText(summaries.isEmpty() ? "まだ写真がありません" : "日付を選ぶと、その日の写真を表示します");
         recyclerView.setAdapter(new GroupedResultAdapter(summaries, date -> {
             showDailyDetails(date);
         }));
     }
 
     private void showDailyDetails(String targetDate) {
-        txtCellInfo.setText("区画 " + cellId + " [" + targetDate + "]");
-        
+        txtCellInfo.setText("区画 " + cellId);
         List<CellResult> filteredRecords = new ArrayList<>();
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy/MM/dd", Locale.getDefault());
         
@@ -136,26 +140,16 @@ public class DetailActivity extends AppCompatActivity {
                 RecordImages.showCloudDetail(this, "区画 " + item.getIndex() + "  " + item.getResult(), item.getImagePath());
             }
         }));
-        if (backNumber) {
-            if (filteredRecords.isEmpty()) txtCellInfo.setText("区画 " + cellId + " [" + targetDate + "] 写真なし");
-            return;
-        }
-        
-        // 戻るボタンの代わりに、もう一度クリックで戻るか、ヘッダーに「戻る」を付けるなどの考慮が必要だが、
-        // 今回はシンプルにタイトルをタップすると日付一覧に戻るようにする
-        txtCellInfo.setOnClickListener(v -> {
-            txtCellInfo.setOnClickListener(null);
-            showDateSummary();
-        });
+        txtCellSub.setText(filteredRecords.isEmpty()
+                ? targetDate + "・写真なし" : targetDate + "・写真" + filteredRecords.size() + "枚");
+        // その日の写真から戻るときは日付一覧に戻る（バックナンバーには日付一覧がないので、そのまま閉じる）
+        backToDates.setEnabled(!backNumber);
     }
 
-    @Override
-    public void onBackPressed() {
-        // 詳細表示中の場合は日付一覧に戻る
-        if (!backNumber && txtCellInfo.getText().toString().contains("[")) {
+    private final OnBackPressedCallback backToDates = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
             showDateSummary();
-        } else {
-            super.onBackPressed();
         }
-    }
+    };
 }

@@ -15,7 +15,7 @@
             android:layout_width="match_parent"
             android:layout_height="300dp"
             android:scaleType="fitCenter"
-            android:background="#DDDDDD"/>
+            android:background="@drawable/bg_photo"/>
 
         <TextView
             android:id="@+id/textView"

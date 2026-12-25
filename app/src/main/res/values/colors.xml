@@ -7,4 +7,32 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- 配色。背景は薄いグレー、面は白。青は「押せるもの」、緑・赤は「正常・異常」だけに使う -->
+    <color name="app_bg">#FFF2F2F7</color>
+    <color name="app_surface">#FFFFFFFF</color>
+    <color name="app_fill">#FFEEEEF0</color>
+    <color name="app_pressed">#FFE0E0E5</color>
+    <color name="app_separator">#FFDCDCE0</color>
+    <color name="app_tint">#FF0071E3</color>
+    <color name="app_tint_pressed">#FF0059B3</color>
+    <color name="app_text">#FF1D1D1F</color>
+    <color name="app_text_sub">#FF6E6E73</color>
+    <color name="app_text_disabled">#FFAEAEB2</color>
+
+    <color name="status_ok">#FF34C759</color>
+    <color name="status_ok_bg">#FFE1F5E6</color>
+    <color name="status_ok_text">#FF1B6E32</color>
+    <color name="status_ng">#FFFF3B30</color>
+    <color name="status_ng_bg">#FFFFE5E3</color>
+    <color name="status_ng_text">#FFB3261E</color>
+    <color name="status_none_bg">#FFF2F2F7</color>
+
+    <!-- 撮影画面（黒） -->
+    <color name="cam_button">#FF2C2C2E</color>
+    <color name="cam_button_pressed">#FF48484A</color>
+    <color name="cam_text_sub">#FFAEAEB2</color>
+    <color name="cam_danger">#FFD70015</color>
+    <color name="cam_danger_text">#FFFF6961</color>
+    <color name="cam_overlay">#99000000</color>
 </resources>
